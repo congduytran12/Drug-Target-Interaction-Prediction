@@ -1,0 +1,44 @@
+# python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+*.egg-info/
+dist/
+build/
+
+# virtual environments
+venv/
+env/
+ENV/
+
+# Jupyter Notebooks
+*.ipynb
+.ipynb_checkpoints/
+
+# data files 
+BindingDB.csv
+data/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Git
+.git/
+.gitignore
+
+# logs and temporary files
+*.log
+runs/
+result/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# documentation
+README.md

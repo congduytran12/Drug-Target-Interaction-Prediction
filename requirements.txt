@@ -1,0 +1,15 @@
+Flask==3.0.0
+gunicorn==21.2.0
+Werkzeug==3.0.1
+torch==2.2.0
+torchvision==0.17.0
+DeepPurpose
+numpy<2.0.0
+scikit-learn==1.3.2
+pandas==2.1.4
+rdkit
+descriptastorus
+tqdm==4.66.1
+requests==2.31.0
+scipy
+matplotlib

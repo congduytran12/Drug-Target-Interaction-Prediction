@@ -17,8 +17,8 @@ This project implements a Drug-Target Interaction (DTI) prediction system that u
 
 ## Technology Stack
 
-- **Backend**: Flask 3.0.0
-- **Deep Learning**: PyTorch 2.2.0, DeepPurpose
+- **Backend**: Flask 
+- **Deep Learning**: PyTorch, DeepPurpose
 - **Data Processing**: Pandas, NumPy, Scikit-learn
 - **Deployment**: Gunicorn, Docker
 

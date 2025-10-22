@@ -1,1 +1,5 @@
 __pycache__/
+result/
+runs/
+*.log
+*.pyc

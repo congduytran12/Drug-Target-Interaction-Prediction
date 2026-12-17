@@ -141,10 +141,34 @@ curl -X POST http://localhost:5000/predict_api \
 
 **Response:** `{"binding_affinity": 1.69}`. Invalid input returns HTTP 400 with `{"error": "..."}`. The SMILES string must parse with RDKit, and the protein sequence must use only the 20 standard amino-acid letters.
 
+## Evaluation
+
+`notebooks/dti_logkd_colab.ipynb` (or `notebooks/dti_logkd_local.py` on a local NVIDIA GPU) retrains the same architecture and hyperparameters to predict **pKd = 9 - log10(Kd in nM)** and tests it on three splits of `BindingDB.csv` (70% train / 10% validation / 20% test, seed 1, 30 epochs, one run each). In the cold splits no test drug (or protein) appears in training or validation.
+
+RMSE is in pKd units (1.0 = a 10x error in Kd); CI is the concordance index (0.5 = chance). Each split also lists two baselines that use no model: the training mean, and the training mean of the protein (or, for cold target, the drug) the test pair belongs to.
+
+| Split | Method | RMSE | Pearson | Spearman | CI |
+|---|---|---|---|---|---|
+| random (8,375 test pairs) | **DeepPurpose** | **0.82** | **0.79** | **0.73** | **0.82** |
+| | protein mean | 1.05 | 0.62 | 0.54 | 0.73 |
+| | training mean | 1.34 | - | - | 0.50 |
+| cold drug (8,978) | DeepPurpose | 1.22 | 0.50 | 0.47 | 0.70 |
+| | protein mean | **1.09** | **0.58** | **0.51** | **0.71** |
+| | training mean | 1.33 | - | - | 0.50 |
+| cold target (7,764) | **DeepPurpose** | **1.19** | **0.56** | **0.51** | **0.72** |
+| | drug mean | 1.19 | 0.53 | 0.48 | 0.70 |
+| | training mean | 1.40 | - | - | 0.50 |
+
+What this shows:
+- The random split is optimistic. On pairs whose drug and protein were both seen in training the model clearly beats the baselines, but the error grows by about 0.4 pKd units when the drug or the protein is new.
+- On unseen drugs the model does not beat the per-protein average. On unseen proteins it only matches the per-drug average (RMSE 1.19 for both). Most of its accuracy on the random split therefore comes from drugs and proteins it has already seen.
+- These are single runs with one seed; differences of a few hundredths are within noise.
+
 ## Limitations
 
-- The score is a linear min-max rescaling (0-100) of raw Kd values, not a log transform, so most predictions sit near the low end. Treat it as a relative ranking, not a Kd in nM.
-- No test-set metrics are reported yet. `train.py` splits drug-target pairs at random, which is optimistic for drugs or proteins the model has not seen.
+- The deployed model in `DTI_Model/` was trained by `train.py`, which min-max rescales raw Kd to 0-100 (not a log transform), so most predictions sit near the low end. Treat the score as a relative ranking, not a Kd in nM. It has not been retrained with the pKd target above.
+- Predictions for drugs or proteins that are not in BindingDB should be treated with caution; see the cold-split results above.
+- `train.py` still splits drug-target pairs at random and reports no test metrics.
 
 ## Project Structure
 
@@ -158,7 +182,7 @@ Drug-Target-Interaction-Prediction/
 ├── DTI_Model/            # Trained model files
 │   └── model.pt
 ├── data/                 # TDC download cache (created by train.py, not committed)
-├── notebooks/            # Colab notebook: log-Kd and cold-split evaluation
+├── notebooks/            # log-Kd and cold-split evaluation (Colab notebook + local GPU script)
 ├── static/               # Static web assets
 │   └── css/
 │       └── style.css

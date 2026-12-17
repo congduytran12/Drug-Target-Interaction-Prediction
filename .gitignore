@@ -3,3 +3,4 @@ result/
 runs/
 *.log
 *.pyc
+data/

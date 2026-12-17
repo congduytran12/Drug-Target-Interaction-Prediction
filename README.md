@@ -9,7 +9,7 @@ This project implements a Drug-Target Interaction (DTI) prediction system that u
 ## Features
 
 - **Deep Learning Model**: Combines Transformer encoder for drugs and CNN encoder for protein targets
-- **Pre-trained Model**: Uses transfer learning with DeepPurpose framework
+- **Trained Model**: DeepPurpose Transformer + CNN architecture, trained from scratch on BindingDB_Kd (weights in `DTI_Model/`)
 - **Web Interface**: User-friendly Flask-based web application
 - **REST API**: JSON-based API endpoint for programmatic access
 - **Docker Support**: Containerized deployment with health checks
@@ -34,7 +34,7 @@ This project implements a Drug-Target Interaction (DTI) prediction system that u
 
 1. **Clone the repository**
 ```bash
-git clone https://congduytran12/Drug-Target-Interaction-Prediction
+git clone https://github.com/congduytran12/Drug-Target-Interaction-Prediction
 cd Drug-Target-Interaction-Prediction
 ```
 
@@ -89,7 +89,7 @@ python train.py
 - **Batch Size**: 128
 - **CNN Filters**: [32, 64, 96]
 - **CNN Kernels**: [4, 8, 12]
-- **Data Split**: 70% train, 10% validation, 20% test
+- **Data Split**: random split of drug-target pairs, 70% train, 10% validation, 20% test (seed 1)
 
 The training process:
 1. Downloads BindingDB_Kd dataset from TDC (Therapeutics Data Commons)
@@ -138,6 +138,13 @@ curl -X POST http://localhost:5000/predict_api \
   -H "Content-Type: application/json" \
   -d '{"drug": "CC(C)CC1=CC=C(C=C1)C(C)C(O)=O", "target": "MSKGEELFTGVVPILVEL..."}'
 ```
+
+**Response:** `{"binding_affinity": 1.69}`. Invalid input returns HTTP 400 with `{"error": "..."}`. The SMILES string must parse with RDKit, and the protein sequence must use only the 20 standard amino-acid letters.
+
+## Limitations
+
+- The score is a linear min-max rescaling (0-100) of raw Kd values, not a log transform, so most predictions sit near the low end. Treat it as a relative ranking, not a Kd in nM.
+- No test-set metrics are reported yet. `train.py` splits drug-target pairs at random, which is optimistic for drugs or proteins the model has not seen.
 
 ## Project Structure
 

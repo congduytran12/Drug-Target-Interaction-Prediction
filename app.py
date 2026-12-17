@@ -1,47 +1,60 @@
-import numpy as np
-from flask import Flask, request, jsonify, render_template
-from sklearn.linear_model import _base
+import os
+
+from DeepPurpose import DTI as models
 from DeepPurpose import utils
-from DeepPurpose import  DTI as models
-import pickle
+from flask import Flask, jsonify, render_template, request
+from rdkit import Chem, RDLogger
+
+RDLogger.DisableLog("rdApp.*")
+
+DRUG_ENCODING, TARGET_ENCODING = "Transformer", "CNN"
+AMINO_ACIDS = set("ACDEFGHIKLMNPQRSTVWY")
+MAX_LENGTH = 5000
 
 app = Flask(__name__)
-# model = pickle.load(open('model.pkl', 'rb'))
+dti_model = models.model_pretrained(path_dir="DTI_Model")
 
-@app.route('/')
+
+def validate(drug, target):
+    """Return (drug, target, error). The inputs are cleaned; error is None when both are valid."""
+    drug = (drug or "").strip()
+    target = "".join((target or "").split()).upper()
+    if not drug or len(drug) > MAX_LENGTH or Chem.MolFromSmiles(drug) is None:
+        return None, None, "Invalid drug: enter a valid SMILES string."
+    if not target or len(target) > MAX_LENGTH or set(target) - AMINO_ACIDS:
+        return None, None, "Invalid protein: use only the 20 standard amino-acid letters."
+    return drug, target, None
+
+
+def predict_affinity(drug, target):
+    data = utils.data_process([drug], [target], [1], DRUG_ENCODING, TARGET_ENCODING, split_method="no_split")
+    return float(dti_model.predict(data)[0])
+
+
+@app.route("/")
 def home():
-    return render_template('index.html')
-
-dti_model = models.model_pretrained(path_dir = 'DTI_Model')
+    return render_template("index.html")
 
 
-@app.route('/predict',methods=['POST'])
+@app.route("/predict", methods=["POST"])
 def predict():
-    drug_encoding, target_encoding = 'Transformer', 'CNN'
-
-    features = [[x] for x in request.form.values()]
-
-    X_drug = features[0]
-    X_target = features[1]
-    y = [1]
-
-    X_pred = utils.data_process(X_drug, X_target, y, drug_encoding, target_encoding, split_method='no_split')
-
-    y_pred = dti_model.predict(X_pred)
-
-    output = str(y_pred)
-
-    return render_template('index.html', prediction_text='Binding Affinity = {}'.format(output))
+    drug, target, error = validate(request.form.get("drug"), request.form.get("target"))
+    if error:
+        return render_template("index.html", prediction_text=error), 400
+    score = predict_affinity(drug, target)
+    return render_template("index.html", prediction_text=f"Binding affinity score: {score:.2f} (0-100 scale)")
 
 
-@app.route('/predict_api',methods=['POST'])
+@app.route("/predict_api", methods=["POST"])
 def predict_api():
-    data = request.get_json(force=True)
-    prediction = dti_model.predict([np.array(list(data.values()))])
-
-    output = prediction[0]
-    return jsonify(output)
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify(error='Send JSON like {"drug": "<SMILES>", "target": "<protein sequence>"}.'), 400
+    drug, target, error = validate(payload.get("drug"), payload.get("target"))
+    if error:
+        return jsonify(error=error), 400
+    return jsonify(binding_affinity=predict_affinity(drug, target))
 
 
 if __name__ == "__main__":
-    app.run(debug=True)
+    app.run(debug=os.environ.get("FLASK_DEBUG") == "1")

@@ -154,11 +154,11 @@ Drug-Target-Interaction-Prediction/
 ├── train.py               # Model training script
 ├── requirements.txt       # Python dependencies
 ├── Dockerfile            # Docker configuration
-├── BindingDB.csv         # Dataset (generated during training)
+├── BindingDB.csv         # Dataset snapshot (written by train.py, read by the Colab notebook)
 ├── DTI_Model/            # Trained model files
 │   └── model.pt
-├── data/                 # Data directory
-│   └── bindingdb_kd.tab
+├── data/                 # TDC download cache (created by train.py, not committed)
+├── notebooks/            # Colab notebook: log-Kd and cold-split evaluation
 ├── static/               # Static web assets
 │   └── css/
 │       └── style.css

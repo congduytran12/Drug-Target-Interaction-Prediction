@@ -13,7 +13,7 @@ This project implements a Drug-Target Interaction (DTI) prediction system that u
 - **Web Interface**: User-friendly Flask-based web application
 - **REST API**: JSON-based API endpoint for programmatic access
 - **Docker Support**: Containerized deployment with health checks
-- **Normalized Output**: Binding affinity predictions normalized to 0-100 scale
+- **pKd Output**: Predicts pKd = 9 - log10(Kd in nM) (higher means tighter binding) and the matching Kd in nM
 
 ## Technology Stack
 
@@ -73,11 +73,13 @@ Click on http://localhost:5000 after running the below command to open the appli
 
 ## Training the Model
 
-To train the model from scratch:
+The deployed model in `DTI_Model/` was trained with `train_logkd.py` (target: pKd; needs `BindingDB.csv` and an NVIDIA GPU):
 
 ```bash
-python train.py
+python train_logkd.py            # saves to DTI_Model_logkd/ and writes metrics.json; copy model.pt and config.pkl into DTI_Model/ to deploy
 ```
+
+`train.py` is the original script: it downloads BindingDB_Kd from TDC, min-max scales raw Kd to 0-100 and reports no test metrics. Its output is **not** compatible with the current `app.py`. The settings below are shared by both scripts.
 
 ### Training Configuration
 
@@ -95,8 +97,8 @@ The training process:
 1. Downloads BindingDB_Kd dataset from TDC (Therapeutics Data Commons)
 2. Harmonizes affinity values using max_affinity mode
 3. Filters data (Y values between 0.001 and 1,000,000)
-4. Normalizes target values to 0-100 range using MinMaxScaler
-5. Trains the model and saves it to `DTI_Model/` directory
+4. `train.py`: normalizes target values to 0-100 with MinMaxScaler; `train_logkd.py`: converts Kd to pKd instead
+5. Trains the model and saves it to a model directory (`DTI_Model/` for `train.py`, `DTI_Model_logkd/` for `train_logkd.py`)
 
 ## Usage
 
@@ -139,7 +141,7 @@ curl -X POST http://localhost:5000/predict_api \
   -d '{"drug": "CC(C)CC1=CC=C(C=C1)C(C)C(O)=O", "target": "MSKGEELFTGVVPILVEL..."}'
 ```
 
-**Response:** `{"binding_affinity": 1.69}`. Invalid input returns HTTP 400 with `{"error": "..."}`. The SMILES string must parse with RDKit, and the protein sequence must use only the 20 standard amino-acid letters.
+**Response:** `{"binding_affinity": 5.36, "kd_nM": 4414.4}`, where `binding_affinity` is the predicted pKd (higher means tighter binding) and `kd_nM` the corresponding Kd in nM (`10 ** (9 - pKd)`). Earlier versions returned a 0-100 score under the same key. Invalid input returns HTTP 400 with `{"error": "..."}`. The SMILES string must parse with RDKit, and the protein sequence must use only the 20 standard amino-acid letters.
 
 ## Evaluation
 
@@ -166,16 +168,16 @@ What this shows:
 
 ## Limitations
 
-- The deployed model in `DTI_Model/` was trained by `train.py`, which min-max rescales raw Kd to 0-100 (not a log transform), so most predictions sit near the low end. Treat the score as a relative ranking, not a Kd in nM. It has not been retrained with the pKd target above.
-- Predictions for drugs or proteins that are not in BindingDB should be treated with caution; see the cold-split results above.
-- `train.py` still splits drug-target pairs at random and reports no test metrics.
+- The deployed model was trained on a random 70/10/20 split of drug-target pairs (test RMSE 0.81 pKd, Pearson 0.79). For drugs or proteins that are not in BindingDB the error is larger (about 1.2 pKd in the cold splits above), and there the model does not beat a per-protein or per-drug average. Treat predictions for new molecules as a rough ranking.
+- Many BindingDB Kd values are censored at 10 uM (pKd 5), which pulls predictions toward that value.
 
 ## Project Structure
 
 ```
 Drug-Target-Interaction-Prediction/
 ├── app.py                  # Flask web application
-├── train.py               # Model training script
+├── train.py               # Original training script (0-100 score, not used by app.py)
+├── train_logkd.py         # Training script for the deployed pKd model
 ├── requirements.txt       # Python dependencies
 ├── Dockerfile            # Docker configuration
 ├── BindingDB.csv         # Dataset snapshot (written by train.py, read by the Colab notebook)
@@ -206,7 +208,7 @@ The DTI prediction model uses a hybrid architecture:
 
 3. **Classification Head**:
    - Fully connected layers: [1024, 1024, 512]
-   - Predicts binding affinity score (0-100 scale)
+   - Predicts pKd (9 - log10 of Kd in nM)
 
 ## Dataset
 

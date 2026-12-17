@@ -27,8 +27,13 @@ def validate(drug, target):
 
 
 def predict_affinity(drug, target):
+    """Predicted pKd = 9 - log10(Kd in nM). Higher means tighter binding."""
     data = utils.data_process([drug], [target], [1], DRUG_ENCODING, TARGET_ENCODING, split_method="no_split")
     return float(dti_model.predict(data)[0])
+
+
+def kd_nm(pkd):
+    return 10 ** (9 - pkd)
 
 
 @app.route("/")
@@ -41,8 +46,9 @@ def predict():
     drug, target, error = validate(request.form.get("drug"), request.form.get("target"))
     if error:
         return render_template("index.html", prediction_text=error), 400
-    score = predict_affinity(drug, target)
-    return render_template("index.html", prediction_text=f"Binding affinity score: {score:.2f} (0-100 scale)")
+    pkd = predict_affinity(drug, target)
+    text = f"Predicted pKd: {pkd:.2f} (Kd about {kd_nm(pkd):.3g} nM; higher pKd means tighter binding)"
+    return render_template("index.html", prediction_text=text)
 
 
 @app.route("/predict_api", methods=["POST"])
@@ -53,7 +59,8 @@ def predict_api():
     drug, target, error = validate(payload.get("drug"), payload.get("target"))
     if error:
         return jsonify(error=error), 400
-    return jsonify(binding_affinity=predict_affinity(drug, target))
+    pkd = predict_affinity(drug, target)
+    return jsonify(binding_affinity=pkd, kd_nM=kd_nm(pkd))
 
 
 if __name__ == "__main__":

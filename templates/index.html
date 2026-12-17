@@ -17,9 +17,9 @@
 	<h1>Predict Binding Affinity</h1>
 
      <!-- Main Input For Receiving Query to our ML -->
-    <form action="{{ url_for('predict')}}"method="post">
-    	<input type="text" name="experience" placeholder="Drug Smiles" required="required" />
-        <input type="text" name="test_score" placeholder="Protein Sequence" required="required" />
+    <form action="{{ url_for('predict') }}" method="post">
+    	<input type="text" name="drug" placeholder="Drug SMILES" required="required" />
+        <input type="text" name="target" placeholder="Protein Sequence" required="required" />
         <button type="submit" class="btn btn-primary btn-block btn-large">Predict</button>
     </form>
 

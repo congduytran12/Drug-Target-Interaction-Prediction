@@ -130,7 +130,8 @@ def load_emb(path, keys_index, name):
     if not all(k in idx for k in keys_index):
         print(f"{path}: does not cover all keys, ignored")
         return None
-    return np.array([z["emb"][idx[k]] for k in keys_index], np.float32)
+    emb = z["emb"]   # read the array once: indexing the NpzFile inside the loop decompresses it every time
+    return emb[[idx[k] for k in keys_index]].astype(np.float32)
 
 
 _de = load_emb("embeddings/drug_emb.npz", list(D_IDX), "drug")

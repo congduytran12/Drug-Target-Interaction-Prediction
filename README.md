@@ -1,5 +1,7 @@
 # Drug-Target Interaction Prediction
 
+[![lint](https://github.com/congduytran12/Drug-Target-Interaction-Prediction/actions/workflows/lint.yml/badge.svg)](https://github.com/congduytran12/Drug-Target-Interaction-Prediction/actions/workflows/lint.yml)
+
 A deep learning-based web application for predicting binding affinity between drugs and protein targets using the DeepPurpose framework.
 
 ## Overview

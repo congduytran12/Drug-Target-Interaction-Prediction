@@ -4,3 +4,6 @@ runs/
 *.log
 *.pyc
 data/
+features/
+embeddings/
+results_improve*/

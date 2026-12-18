@@ -2,6 +2,6 @@ Flask
 gunicorn
 Werkzeug
 torch
-numpy<2
+numpy<3
 rdkit
 requests

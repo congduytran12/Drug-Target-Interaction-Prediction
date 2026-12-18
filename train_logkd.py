@@ -5,7 +5,7 @@
 
 Data comes from BindingDB.csv (written by prepare_data.py).
 Split: random 70% / 10% / 20% (seed 1), duplicated drug-target pairs averaged. Test metrics are printed
-and saved next to the model in metrics.json. The deployed model in DTI_Model/ is not touched.
+and saved next to the model in metrics.json. The deployed model in DTI_MLP/ is not touched.
 """
 import argparse, json, os, warnings
 import numpy as np

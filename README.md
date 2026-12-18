@@ -86,7 +86,7 @@ python train_mlp.py --smoke    # 2500 pairs, 3 epochs, saves to DTI_MLP_smoke/
 
 The committed weights are stored as `DTI_MLP/model.pt.part00` to `part03` (the file is 13.9 MB; it was split with `split -b 3500000 -d model.pt model.pt.part` so it could be uploaded from a browser). `Predictor` joins the parts when `model.pt` is absent, so you do not need to do anything; a freshly trained `model.pt` takes precedence.
 
-The first version of this project used a `train.py` that min-max scaled raw Kd to 0-100 and reported no test metrics; it was removed. The one useful part, downloading BindingDB_Kd from TDC and writing `BindingDB.csv`, now lives in `prepare_data.py` (`python prepare_data.py`; the repository already contains the snapshot). The DeepPurpose model that was deployed before is still trainable with `train_logkd.py` (needs an NVIDIA GPU) and its weights remain in `DTI_Model/`, but `app.py` no longer loads them.
+The first version of this project used a `train.py` that min-max scaled raw Kd to 0-100 and reported no test metrics; it was removed. The one useful part, downloading BindingDB_Kd from TDC and writing `BindingDB.csv`, now lives in `prepare_data.py` (`python prepare_data.py`; the repository already contains the snapshot). The DeepPurpose model that was deployed before can still be retrained with `train_logkd.py` (needs an NVIDIA GPU, writes to `DTI_Model_logkd/`); its weights were removed from the repository (they are in the git history) and `app.py` does not use them.
 
 ### Training Configuration
 
@@ -230,8 +230,6 @@ Drug-Target-Interaction-Prediction/
 ├── DTI_MLP/              # Deployed model (loaded by app.py)
 │   ├── model.pt.part00-03   # model.pt split into 4 parts
 │   └── metrics.json
-├── DTI_Model/            # Earlier DeepPurpose model (no longer loaded by app.py)
-│   └── model.pt
 ├── data/                 # TDC download cache (created by prepare_data.py, not committed)
 ├── notebooks/            # cold-split evaluation (Colab notebook + local GPU script) and the Colab notebook for dti_improve.py
 ├── static/               # Static web assets
@@ -249,7 +247,7 @@ The deployed model is a feed-forward network on frozen features (`dti_mlp.py`):
 2. **Protein features**: amino-acid composition, dipeptide composition and conjoint-triad frequencies of the sequence, plus the log length (764 values).
 3. **Regressor**: the two vectors are concatenated (2831 values), standardised, and passed through 1024 -> 512 -> 128 -> 1 with ReLU and dropout 0.3. The output plus the mean training pKd is the predicted pKd (9 - log10 of Kd in nM).
 
-The earlier model in `DTI_Model/` (DeepPurpose Transformer drug encoder + CNN protein encoder, 1024-1024-512 head) is kept for comparison.
+The earlier model (DeepPurpose Transformer drug encoder + CNN protein encoder, 1024-1024-512 head, trained by `train_logkd.py`) is the baseline in the Evaluation tables.
 
 ## Dataset
 

@@ -81,7 +81,7 @@ The deployed model in `DTI_Model/` was trained with `train_logkd.py` (target: pK
 python train_logkd.py            # saves to DTI_Model_logkd/ and writes metrics.json; copy model.pt and config.pkl into DTI_Model/ to deploy
 ```
 
-`train.py` is the original script: it downloads BindingDB_Kd from TDC, min-max scales raw Kd to 0-100 and reports no test metrics. Its output is **not** compatible with the current `app.py`. The settings below are shared by both scripts.
+The first version of this project used a `train.py` that min-max scaled raw Kd to 0-100 and reported no test metrics. It was removed because its output does not work with the current `app.py`; the one useful part, downloading BindingDB_Kd from TDC and writing `BindingDB.csv`, now lives in `prepare_data.py` (`python prepare_data.py`; the repository already contains the snapshot). The settings below are those of `train_logkd.py`.
 
 ### Training Configuration
 
@@ -96,11 +96,9 @@ python train_logkd.py            # saves to DTI_Model_logkd/ and writes metrics.
 - **Data Split**: random split of drug-target pairs, 70% train, 10% validation, 20% test (seed 1)
 
 The training process:
-1. Downloads BindingDB_Kd dataset from TDC (Therapeutics Data Commons)
-2. Harmonizes affinity values using max_affinity mode
-3. Filters data (Y values between 0.001 and 1,000,000)
-4. `train.py`: normalizes target values to 0-100 with MinMaxScaler; `train_logkd.py`: converts Kd to pKd instead
-5. Trains the model and saves it to a model directory (`DTI_Model/` for `train.py`, `DTI_Model_logkd/` for `train_logkd.py`)
+1. `prepare_data.py` downloads BindingDB_Kd from TDC (Therapeutics Data Commons) and harmonizes affinity values with max_affinity (already done in `BindingDB.csv`)
+2. `train_logkd.py` filters Kd to 0.001-1,000,000 nM, converts it to pKd and averages duplicated drug-target pairs
+3. Trains the model and saves it to `DTI_Model_logkd/` (copy `model.pt` and `config.pkl` into `DTI_Model/` to deploy)
 
 ## Usage
 
@@ -168,25 +166,63 @@ What this shows:
 - On unseen drugs the model does not beat the per-protein average. On unseen proteins it only matches the per-drug average (RMSE 1.19 for both). Most of its accuracy on the random split therefore comes from drugs and proteins it has already seen.
 - These are single runs with one seed; differences of a few hundredths are within noise.
 
+### Features, censored labels and seeds
+
+`dti_improve.py` (run on Colab with `notebooks/dti_improve_colab.ipynb`) tests cheaper models than DeepPurpose: frozen features and a small MLP, so every setting can be run for **5 seeds** (each seed changes the split and the initialisation) and reported as mean ± standard deviation. Same data, same 70/10/20 splits (random, cold drug, cold target) and same pKd target as above.
+
+- **Features.** Drug: Morgan count fingerprint (radius 2, 2048 bits), with RDKit 2D descriptors added in some variants, or ChemBERTa embeddings. Protein: amino-acid, dipeptide and conjoint-triad frequencies (k-mer), or ESM-2 (35M) embeddings.
+- **Censored labels.** 47.4% of the 41,874 pairs sit exactly at pKd 5 (Kd = 10 uM), where BindingDB reports "> 10000": the value is a limit, not a measurement. Three treatments: `mse` (take it as a measurement), `censored` (a pair at pKd 5 only has to be predicted at or below 5: loss = relu(pred - 5)^2), `drop` (leave those pairs out of training).
+
+RMSE in pKd units on all test pairs (mean ± sd over 5 seeds; lower is better). The last row is the baseline of the section above (training mean of the protein for random and cold drug, of the drug for cold target):
+
+| Features / loss | Random | Cold drug | Cold target |
+|---|---|---|---|
+| Morgan + k-mer, mse | **0.661 ± 0.007** | 1.040 ± 0.083 | 1.188 ± 0.063 |
+| Morgan + k-mer, censored | 0.710 ± 0.017 | 1.049 ± 0.076 | 1.202 ± 0.066 |
+| Morgan + k-mer, drop | 1.029 ± 0.015 | 1.194 ± 0.070 | 1.447 ± 0.025 |
+| Morgan + descriptors + k-mer, censored | 0.703 ± 0.013 | **1.036 ± 0.066** | 1.194 ± 0.060 |
+| Morgan + descriptors + ESM-2, mse | 0.694 ± 0.008 | 1.079 ± 0.096 | 1.174 ± 0.056 |
+| Morgan + descriptors + ESM-2, censored | 0.720 ± 0.009 | 1.039 ± 0.056 | 1.175 ± 0.054 |
+| ChemBERTa + ESM-2, censored | 0.740 ± 0.006 | 1.080 ± 0.105 | 1.175 ± 0.061 |
+| Morgan + descriptors + ChemBERTa + ESM-2, censored | 0.728 ± 0.009 | 1.089 ± 0.055 | **1.163 ± 0.058** |
+| Mean baseline | 1.060 ± 0.009 | 1.065 ± 0.104 | 1.208 ± 0.055 |
+
+For comparison, the DeepPurpose model above has RMSE 0.82 (random), 1.22 (cold drug) and 1.19 (cold target), from one run each.
+
+Censored-label treatments on the random split (Morgan + k-mer):
+
+| Loss | RMSE, all pairs | RMSE, measured pairs only | Pearson | Censored pairs predicted at or below 5.5 |
+|---|---|---|---|---|
+| mse | 0.661 ± 0.007 | 0.870 ± 0.008 | 0.871 ± 0.003 | 95.1% |
+| censored | 0.710 ± 0.017 | 0.874 ± 0.007 | 0.861 ± 0.003 | 94.1% |
+| drop | 1.029 ± 0.015 | 0.841 ± 0.012 | 0.737 ± 0.009 | 14.6% |
+
+What this shows:
+- Most of the gain over DeepPurpose comes from the model, not from the features: a plain MLP on fingerprints and k-mer frequencies reaches RMSE 0.66 on the random split and about 1.04 on cold drug, and it trains in seconds.
+- On the cold splits the spread between seeds (0.05 to 0.10) is as large as the differences between feature sets. Pretrained ESM-2 and ChemBERTa embeddings, RDKit descriptors and the censored loss do not give a reliable improvement there; on the random split they are slightly worse.
+- Unseen drugs are still no better than the per-protein average (1.04 against 1.065 ± 0.104), and unseen proteins only about 0.02 to 0.04 under the per-drug average. This matches the single-run result above.
+- Dropping the censored pairs gives the lowest error on measured values (0.841), but the model then predicts a strong binder for almost every weak one (only 14.6% of them are predicted at or below 5.5), so it is useless for telling binders from non-binders. The censored loss keeps the accuracy on measured values of plain `mse`, but it does not improve the all-pairs RMSE either, because the test labels at pKd 5 are scored as if they were exact.
+
 ## Limitations
 
 - The deployed model was trained on a random 70/10/20 split of drug-target pairs (test RMSE 0.81 pKd, Pearson 0.79). For drugs or proteins that are not in BindingDB the error is larger (about 1.2 pKd in the cold splits above), and there the model does not beat a per-protein or per-drug average. Treat predictions for new molecules as a rough ranking.
-- Many BindingDB Kd values are censored at 10 uM (pKd 5), which pulls predictions toward that value.
+- 47% of the BindingDB Kd values are censored at 10 uM (pKd 5), which pulls predictions toward that value. Treating them differently in the loss (see above) did not remove the effect.
 
 ## Project Structure
 
 ```
 Drug-Target-Interaction-Prediction/
 ├── app.py                  # Flask web application
-├── train.py               # Original training script (0-100 score, not used by app.py)
+├── prepare_data.py        # Downloads BindingDB_Kd from TDC and writes BindingDB.csv
 ├── train_logkd.py         # Training script for the deployed pKd model
+├── dti_improve.py         # Feature, censored-label and multi-seed experiments (frozen features + MLP)
 ├── requirements.txt       # Python dependencies
 ├── Dockerfile            # Docker configuration
-├── BindingDB.csv         # Dataset snapshot (written by train.py, read by the Colab notebook)
+├── BindingDB.csv         # Dataset snapshot (written by prepare_data.py, read by the training and evaluation scripts)
 ├── DTI_Model/            # Trained model files
 │   └── model.pt
-├── data/                 # TDC download cache (created by train.py, not committed)
-├── notebooks/            # log-Kd and cold-split evaluation (Colab notebook + local GPU script)
+├── data/                 # TDC download cache (created by prepare_data.py, not committed)
+├── notebooks/            # cold-split evaluation (Colab notebook + local GPU script) and the Colab notebook for dti_improve.py
 ├── static/               # Static web assets
 │   └── css/
 │       └── style.css
@@ -238,10 +274,10 @@ The model is trained on **BindingDB_Kd** dataset from Therapeutics Data Commons 
 
 1. **Model not found error**
    - Ensure `DTI_Model/model.pt` exists
-   - Run `python train.py` to train the model
+   - Run `python train_logkd.py` to train the model (needs an NVIDIA GPU)
 
 2. **Memory issues during training**
-   - Reduce batch size in `train.py`
+   - Reduce `--batch-size` in `train_logkd.py`
    - Reduce model hidden dimensions
 
 3. **RDKit installation issues**

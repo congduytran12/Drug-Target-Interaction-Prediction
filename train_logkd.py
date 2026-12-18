@@ -1,9 +1,9 @@
-"""Train the DTI model to predict pKd = 9 - log10(Kd in nM) instead of the min-max score of train.py.
+"""Train the DTI model to predict pKd = 9 - log10(Kd in nM) (the first version of this project predicted a min-max score).
 
     python train_logkd.py            # 30 epochs, needs an NVIDIA GPU, saves to DTI_Model_logkd/
     python train_logkd.py --smoke    # 1500 pairs, 1 epoch, saves to DTI_Model_logkd_smoke/
 
-Same architecture and hyperparameters as train.py; data comes from BindingDB.csv (written by train.py).
+Data comes from BindingDB.csv (written by prepare_data.py).
 Split: random 70% / 10% / 20% (seed 1), duplicated drug-target pairs averaged. Test metrics are printed
 and saved next to the model in metrics.json. The deployed model in DTI_Model/ is not touched.
 """
@@ -32,7 +32,7 @@ from DeepPurpose import utils
 from DeepPurpose import DTI as models
 
 df = pd.read_csv("BindingDB.csv", index_col=0)[["Drug", "Target", "Y"]].dropna()
-df = df[(df.Y >= 0.001) & (df.Y <= 1_000_000)]            # nM, same filter as train.py
+df = df[(df.Y >= 0.001) & (df.Y <= 1_000_000)]            # nM
 df["pKd"] = 9 - np.log10(df.Y)
 df = df.groupby(["Drug", "Target"], as_index=False).agg(pKd=("pKd", "mean"))
 if args.smoke:

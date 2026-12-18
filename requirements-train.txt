@@ -1,0 +1,15 @@
+# Training and experiments (the web app only needs requirements.txt)
+-r requirements.txt
+pandas
+scikit-learn
+scipy
+PyTDC
+# train_logkd.py (the older DeepPurpose model) additionally needs:
+torchvision
+DeepPurpose
+descriptastorus
+pandas-flavor
+lifelines
+six
+tqdm
+matplotlib

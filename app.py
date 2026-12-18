@@ -1,35 +1,34 @@
 import os
 
-from DeepPurpose import DTI as models
-from DeepPurpose import utils
 from flask import Flask, jsonify, render_template, request
 from rdkit import Chem, RDLogger
 
+from dti_mlp import Predictor
+
 RDLogger.DisableLog("rdApp.*")
 
-DRUG_ENCODING, TARGET_ENCODING = "Transformer", "CNN"
 AMINO_ACIDS = set("ACDEFGHIKLMNPQRSTVWY")
 MAX_LENGTH = 5000
 
 app = Flask(__name__)
-dti_model = models.model_pretrained(path_dir="DTI_Model")
+dti_model = Predictor(os.path.join(os.path.dirname(os.path.abspath(__file__)), "DTI_MLP", "model.pt"))
 
 
 def validate(drug, target):
-    """Return (drug, target, error). The inputs are cleaned; error is None when both are valid."""
+    """Return (drug, target, error). drug is an RDKit molecule and target a cleaned sequence; error is None when both are valid."""
     drug = (drug or "").strip()
     target = "".join((target or "").split()).upper()
-    if not drug or len(drug) > MAX_LENGTH or Chem.MolFromSmiles(drug) is None:
+    mol = Chem.MolFromSmiles(drug) if drug and len(drug) <= MAX_LENGTH else None
+    if mol is None:
         return None, None, "Invalid drug: enter a valid SMILES string."
     if not target or len(target) > MAX_LENGTH or set(target) - AMINO_ACIDS:
         return None, None, "Invalid protein: use only the 20 standard amino-acid letters."
-    return drug, target, None
+    return mol, target, None
 
 
-def predict_affinity(drug, target):
+def predict_affinity(mol, target):
     """Predicted pKd = 9 - log10(Kd in nM). Higher means tighter binding."""
-    data = utils.data_process([drug], [target], [1], DRUG_ENCODING, TARGET_ENCODING, split_method="no_split")
-    return float(dti_model.predict(data)[0])
+    return dti_model.predict(mol, target)
 
 
 def kd_nm(pkd):

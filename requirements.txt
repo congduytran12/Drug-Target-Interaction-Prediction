@@ -2,16 +2,6 @@ Flask
 gunicorn
 Werkzeug
 torch
-torchvision
-DeepPurpose
 numpy<2
-scikit-learn
-pandas
 rdkit
-descriptastorus
-pandas-flavor
-six
-tqdm
 requests
-scipy
-matplotlib

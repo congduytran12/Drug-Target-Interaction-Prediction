@@ -20,6 +20,8 @@ import pandas as pd
 from scipy.stats import pearsonr, spearmanr
 from sklearn.model_selection import GroupShuffleSplit, train_test_split
 
+from dti_mlp import protein_features   # same features as the deployed model
+
 warnings.filterwarnings("ignore")
 ap = argparse.ArgumentParser()
 ap.add_argument("--smoke", action="store_true")
@@ -53,32 +55,6 @@ df["cens"] = (df.pKd - CENSOR).abs() < 1e-6
 print(f"{len(df)} pairs | {df.Drug.nunique()} drugs | {df.Target.nunique()} proteins | censored at pKd 5: {df.cens.mean():.1%}")
 
 # ---------------------------------------------------------------- features
-AA = "ACDEFGHIKLMNPQRSTVWY"
-AA_IDX = {a: i for i, a in enumerate(AA)}
-CT_GROUP = {}
-for g, letters in enumerate(["AGV", "ILFP", "YMTS", "HNQW", "RK", "DE", "C"]):
-    for a in letters:
-        CT_GROUP[a] = g
-
-
-def protein_features(seq):
-    """Amino-acid composition (20) + dipeptide composition (400) + conjoint triad (343), each as frequencies."""
-    seq = "".join(a for a in seq if a in AA_IDX)
-    n = max(len(seq), 1)
-    aac = np.zeros(20, np.float32)
-    dip = np.zeros(400, np.float32)
-    tri = np.zeros(343, np.float32)
-    idx = [AA_IDX[a] for a in seq]
-    grp = [CT_GROUP[a] for a in seq]
-    for i in idx:
-        aac[i] += 1
-    for i in range(len(idx) - 1):
-        dip[idx[i] * 20 + idx[i + 1]] += 1
-    for i in range(len(grp) - 2):
-        tri[grp[i] * 49 + grp[i + 1] * 7 + grp[i + 2]] += 1
-    return np.concatenate([aac / n, dip / max(n - 1, 1), tri / max(n - 2, 1), [np.log(n) / 8]]).astype(np.float32)
-
-
 def drug_features(smiles_list):
     from rdkit import Chem, RDLogger
     from rdkit.Chem import Descriptors, rdFingerprintGenerator

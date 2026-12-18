@@ -24,13 +24,10 @@ RUN pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir -r requirements.txt
 
 # Copy application files
-COPY app.py .
+COPY app.py dti_mlp.py ./
 COPY static/ ./static/
 COPY templates/ ./templates/
-COPY DTI_Model/ ./DTI_Model/
-
-# Create necessary directories
-RUN mkdir -p /app/result /app/runs
+COPY DTI_MLP/ ./DTI_MLP/
 
 # Create startup script
 RUN echo '#!/bin/bash\n\

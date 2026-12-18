@@ -2,16 +2,16 @@
 
 [![lint](https://github.com/congduytran12/Drug-Target-Interaction-Prediction/actions/workflows/lint.yml/badge.svg)](https://github.com/congduytran12/Drug-Target-Interaction-Prediction/actions/workflows/lint.yml)
 
-A deep learning-based web application for predicting binding affinity between drugs and protein targets using the DeepPurpose framework.
+A web application for predicting binding affinity (pKd) between drugs and protein targets: a small neural network on Morgan fingerprints and protein k-mer frequencies, trained on BindingDB_Kd.
 
 ## Overview
 
-This project implements a Drug-Target Interaction (DTI) prediction system that uses transformer-based drug encoding and CNN-based target encoding to predict the binding affinity between drug molecules (SMILES notation) and protein targets (amino acid sequences). The model is trained on the BindingDB_Kd dataset and deployed as a Flask web application.
+This project implements a Drug-Target Interaction (DTI) prediction system that predicts the binding affinity between drug molecules (SMILES notation) and protein targets (amino acid sequences). The deployed model is an MLP on a Morgan count fingerprint of the drug and amino-acid, dipeptide and conjoint-triad frequencies of the protein, trained on the BindingDB_Kd dataset and served by a Flask web application. It replaced the earlier DeepPurpose Transformer + CNN model, which was less accurate on the random split (see Evaluation).
 
 ## Features
 
-- **Deep Learning Model**: Combines Transformer encoder for drugs and CNN encoder for protein targets
-- **Trained Model**: DeepPurpose Transformer + CNN architecture, trained from scratch on BindingDB_Kd (weights in `DTI_Model/`)
+- **Model**: MLP (2831 inputs, hidden 1024-512-128) on frozen features: Morgan count fingerprint (radius 2, 2048 bits) + protein k-mer frequencies. Weights and test metrics in `DTI_MLP/`
+- **Light to serve**: needs only PyTorch, RDKit and NumPy at run time; a prediction takes milliseconds on a CPU
 - **Web Interface**: User-friendly Flask-based web application
 - **REST API**: JSON-based API endpoint for programmatic access
 - **Docker Support**: Containerized deployment with health checks
@@ -20,7 +20,7 @@ This project implements a Drug-Target Interaction (DTI) prediction system that u
 ## Technology Stack
 
 - **Backend**: Flask 
-- **Deep Learning**: PyTorch, DeepPurpose
+- **Deep Learning**: PyTorch, RDKit (DeepPurpose only for the older `train_logkd.py`)
 - **Data Processing**: Pandas, NumPy, Scikit-learn
 - **Deployment**: Gunicorn, Docker
 
@@ -52,8 +52,8 @@ pip install -r requirements.txt
 ```
 
 4. **Ensure model files are present**
-   - The trained model should be in the `DTI_Model/` directory
-   - If not available, you'll need to train the model first (see Training section)
+   - The trained model should be in the `DTI_MLP/` directory (`model.pt`, or its `model.pt.part*` pieces)
+   - If not available, train it with `python train_mlp.py` (see Training section)
 
 ### Docker Setup
 
@@ -71,34 +71,36 @@ docker run -p 5000:5000 dti-prediction
 ```bash
 docker run -p 5000:5000 congduytran12/dti-prediction
 ```
-Click on http://localhost:5000 after running the below command to open the application.
+Click on http://localhost:5000 after running the below command to open the application. (The `congduytran12/dti-prediction` image on Docker Hub is built from the previous version; rebuild and push it to publish the MLP model.)
 
 ## Training the Model
 
-The deployed model in `DTI_Model/` was trained with `train_logkd.py` (target: pKd; needs `BindingDB.csv` and an NVIDIA GPU):
+The deployed model in `DTI_MLP/` is trained with `train_mlp.py` (needs `BindingDB.csv` and `pip install -r requirements-train.txt`; a few minutes on a CPU, no GPU needed):
 
 ```bash
-python train_logkd.py            # saves to DTI_Model_logkd/ and writes metrics.json; copy model.pt and config.pkl into DTI_Model/ to deploy
+python train_mlp.py            # saves DTI_MLP/model.pt and DTI_MLP/metrics.json
+python train_mlp.py --smoke    # 2500 pairs, 3 epochs, saves to DTI_MLP_smoke/
 ```
 
-The first version of this project used a `train.py` that min-max scaled raw Kd to 0-100 and reported no test metrics. It was removed because its output does not work with the current `app.py`; the one useful part, downloading BindingDB_Kd from TDC and writing `BindingDB.csv`, now lives in `prepare_data.py` (`python prepare_data.py`; the repository already contains the snapshot). The settings below are those of `train_logkd.py`.
+`dti_mlp.py` holds the features, the network and the `Predictor` class that `app.py` loads, so training and serving compute the features identically.
+
+The committed weights are stored as `DTI_MLP/model.pt.part00` to `part03` (the file is 13.9 MB; it was split with `split -b 3500000 -d model.pt model.pt.part` so it could be uploaded from a browser). `Predictor` joins the parts when `model.pt` is absent, so you do not need to do anything; a freshly trained `model.pt` takes precedence.
+
+The first version of this project used a `train.py` that min-max scaled raw Kd to 0-100 and reported no test metrics; it was removed. The one useful part, downloading BindingDB_Kd from TDC and writing `BindingDB.csv`, now lives in `prepare_data.py` (`python prepare_data.py`; the repository already contains the snapshot). The DeepPurpose model that was deployed before is still trainable with `train_logkd.py` (needs an NVIDIA GPU) and its weights remain in `DTI_Model/`, but `app.py` no longer loads them.
 
 ### Training Configuration
 
-- **Drug Encoding**: Transformer
-- **Target Encoding**: CNN
-- **Hidden Dimensions**: [1024, 1024, 512]
-- **Training Epochs**: 30
-- **Learning Rate**: 0.0001
-- **Batch Size**: 128
-- **CNN Filters**: [32, 64, 96]
-- **CNN Kernels**: [4, 8, 12]
-- **Data Split**: random split of drug-target pairs, 70% train, 10% validation, 20% test (seed 1)
+- **Drug features**: Morgan count fingerprint, radius 2, 2048 bits, log(1 + count)
+- **Protein features**: amino-acid composition (20) + dipeptide composition (400) + conjoint triad (343) + log length
+- **Network**: 2831 -> 1024 -> 512 -> 128 -> 1, ReLU, dropout 0.3; the output is added to the mean training pKd; inputs standardised and clipped to +-5
+- **Loss / optimiser**: mean squared error on pKd (censored labels treated as measurements, see below), AdamW, learning rate 5e-4, weight decay 1e-2, batch 512
+- **Epochs**: up to 40, early stopping on validation RMSE (patience 8)
+- **Data split**: random split of drug-target pairs, 70% train, 10% validation, 20% test (seed 1)
 
 The training process:
 1. `prepare_data.py` downloads BindingDB_Kd from TDC (Therapeutics Data Commons) and harmonizes affinity values with max_affinity (already done in `BindingDB.csv`)
-2. `train_logkd.py` filters Kd to 0.001-1,000,000 nM, converts it to pKd and averages duplicated drug-target pairs
-3. Trains the model and saves it to `DTI_Model_logkd/` (copy `model.pt` and `config.pkl` into `DTI_Model/` to deploy)
+2. `train_mlp.py` filters Kd to 0.001-1,000,000 nM, converts it to pKd and averages duplicated drug-target pairs
+3. Trains the model and saves it to `DTI_MLP/` together with the test metrics (`metrics.json`)
 
 ## Usage
 
@@ -141,7 +143,7 @@ curl -X POST http://localhost:5000/predict_api \
   -d '{"drug": "CC(C)CC1=CC=C(C=C1)C(C)C(O)=O", "target": "MSKGEELFTGVVPILVEL..."}'
 ```
 
-**Response:** `{"binding_affinity": 5.36, "kd_nM": 4414.4}`, where `binding_affinity` is the predicted pKd (higher means tighter binding) and `kd_nM` the corresponding Kd in nM (`10 ** (9 - pKd)`). Earlier versions returned a 0-100 score under the same key. Invalid input returns HTTP 400 with `{"error": "..."}`. The SMILES string must parse with RDKit, and the protein sequence must use only the 20 standard amino-acid letters.
+**Response:** `{"binding_affinity": 7.08, "kd_nM": 83.8}` for the example above (a pair with no real interaction: see Limitations), where `binding_affinity` is the predicted pKd (higher means tighter binding) and `kd_nM` the corresponding Kd in nM (`10 ** (9 - pKd)`). Earlier versions returned a 0-100 score under the same key. Invalid input returns HTTP 400 with `{"error": "..."}`. The SMILES string must parse with RDKit, and the protein sequence must use only the 20 standard amino-acid letters.
 
 ## Evaluation
 
@@ -189,6 +191,8 @@ RMSE in pKd units on all test pairs (mean ± sd over 5 seeds; lower is better). 
 
 For comparison, the DeepPurpose model above has RMSE 0.82 (random), 1.22 (cold drug) and 1.19 (cold target), from one run each.
 
+**Deployed model.** `app.py` serves the first row, Morgan + k-mer with `mse`, as saved by `train_mlp.py` (seed 1, random split, 8,375 test pairs): RMSE 0.652, Pearson 0.874, Spearman 0.808, CI 0.872 (`DTI_MLP/metrics.json`), against RMSE 0.82 and Pearson 0.79 for the DeepPurpose model it replaced. On measured (non-censored) pairs only: RMSE 0.852, Pearson 0.827. On unseen drugs or proteins it is no better than the DeepPurpose model: about 1.04 and 1.19 RMSE, the same as the per-protein / per-drug averages.
+
 Censored-label treatments on the random split (Morgan + k-mer):
 
 | Loss | RMSE, all pairs | RMSE, measured pairs only | Pearson | Censored pairs predicted at or below 5.5 |
@@ -205,21 +209,28 @@ What this shows:
 
 ## Limitations
 
-- The deployed model was trained on a random 70/10/20 split of drug-target pairs (test RMSE 0.81 pKd, Pearson 0.79). For drugs or proteins that are not in BindingDB the error is larger (about 1.2 pKd in the cold splits above), and there the model does not beat a per-protein or per-drug average. Treat predictions for new molecules as a rough ranking.
-- 47% of the BindingDB Kd values are censored at 10 uM (pKd 5), which pulls predictions toward that value. Treating them differently in the loss (see above) did not remove the effect.
+- The deployed model was trained on a random 70/10/20 split of drug-target pairs (test RMSE 0.65 pKd, Pearson 0.87). For drugs or proteins that are not in BindingDB the error is larger (about 1.0 to 1.2 pKd in the cold splits above), and there the model does not beat a per-protein or per-drug average. Treat predictions for new molecules as a rough ranking.
+- The model sees the drug and the protein through separate features and has no interaction layer, so a large part of its accuracy comes from knowing how strongly each drug and each protein binds on average. A pair that does not interact at all can still get a high score: the README example (ibuprofen and GFP) is predicted at pKd 7.08, and a few random proteins get pKd above 7 for ibuprofen even though the mean over 40 random proteins is 5.5. Do not read a single prediction as evidence that a drug binds a protein.
+- 47% of the BindingDB Kd values are censored at 10 uM (pKd 5), which pulls predictions toward that value. Treating them differently in the loss (see above) did not remove the effect, and the deployed model uses plain `mse`.
 
 ## Project Structure
 
 ```
 Drug-Target-Interaction-Prediction/
 ├── app.py                  # Flask web application
+├── dti_mlp.py             # Features, network and Predictor shared by app.py and the training scripts
+├── train_mlp.py           # Trains the deployed model (writes DTI_MLP/)
 ├── prepare_data.py        # Downloads BindingDB_Kd from TDC and writes BindingDB.csv
-├── train_logkd.py         # Training script for the deployed pKd model
+├── train_logkd.py         # Training script for the earlier DeepPurpose pKd model
 ├── dti_improve.py         # Feature, censored-label and multi-seed experiments (frozen features + MLP)
-├── requirements.txt       # Python dependencies
+├── requirements.txt       # Run-time dependencies (web app)
+├── requirements-train.txt # Extra dependencies for training and experiments
 ├── Dockerfile            # Docker configuration
 ├── BindingDB.csv         # Dataset snapshot (written by prepare_data.py, read by the training and evaluation scripts)
-├── DTI_Model/            # Trained model files
+├── DTI_MLP/              # Deployed model (loaded by app.py)
+│   ├── model.pt.part00-03   # model.pt split into 4 parts
+│   └── metrics.json
+├── DTI_Model/            # Earlier DeepPurpose model (no longer loaded by app.py)
 │   └── model.pt
 ├── data/                 # TDC download cache (created by prepare_data.py, not committed)
 ├── notebooks/            # cold-split evaluation (Colab notebook + local GPU script) and the Colab notebook for dti_improve.py
@@ -232,21 +243,13 @@ Drug-Target-Interaction-Prediction/
 
 ## Model Architecture
 
-The DTI prediction model uses a hybrid architecture:
+The deployed model is a feed-forward network on frozen features (`dti_mlp.py`):
 
-1. **Drug Encoder (Transformer)**:
-   - Processes SMILES strings using transformer architecture
-   - Hidden dimension: 128
-   - MPNN depth: 3
+1. **Drug features**: Morgan count fingerprint of the SMILES (RDKit, radius 2, 2048 bits, log(1 + count)).
+2. **Protein features**: amino-acid composition, dipeptide composition and conjoint-triad frequencies of the sequence, plus the log length (764 values).
+3. **Regressor**: the two vectors are concatenated (2831 values), standardised, and passed through 1024 -> 512 -> 128 -> 1 with ReLU and dropout 0.3. The output plus the mean training pKd is the predicted pKd (9 - log10 of Kd in nM).
 
-2. **Target Encoder (CNN)**:
-   - Processes protein sequences using convolutional layers
-   - Filters: [32, 64, 96]
-   - Kernel sizes: [4, 8, 12]
-
-3. **Classification Head**:
-   - Fully connected layers: [1024, 1024, 512]
-   - Predicts pKd (9 - log10 of Kd in nM)
+The earlier model in `DTI_Model/` (DeepPurpose Transformer drug encoder + CNN protein encoder, 1024-1024-512 head) is kept for comparison.
 
 ## Dataset
 
@@ -273,12 +276,12 @@ The model is trained on **BindingDB_Kd** dataset from Therapeutics Data Commons 
 ### Common Issues
 
 1. **Model not found error**
-   - Ensure `DTI_Model/model.pt` exists
-   - Run `python train_logkd.py` to train the model (needs an NVIDIA GPU)
+   - Ensure `DTI_MLP/model.pt` (or `model.pt.part*`) exists
+   - Run `python train_mlp.py` to train the model (a few minutes on a CPU)
 
 2. **Memory issues during training**
-   - Reduce `--batch-size` in `train_logkd.py`
-   - Reduce model hidden dimensions
+   - `train_mlp.py` keeps the 2831-value feature matrix of every pair in memory (about 0.4 GB); train on a subset of `BindingDB.csv` if needed
+   - For `train_logkd.py`, reduce `--batch-size`
 
 3. **RDKit installation issues**
    - Install via conda: `conda install -c conda-forge rdkit`
@@ -292,6 +295,7 @@ Contributions are welcome! Please feel free to submit a Pull Request.
 
 ## References
 
-- [DeepPurpose](https://github.com/kexinhuang12345/DeepPurpose): A Deep Learning Toolkit for Drug-Target Interaction Prediction
+- [DeepPurpose](https://github.com/kexinhuang12345/DeepPurpose): A Deep Learning Toolkit for Drug-Target Interaction Prediction (the earlier model and the baseline above)
+- [RDKit](https://www.rdkit.org/): Morgan fingerprints
 - [BindingDB](https://www.bindingdb.org/): A public database of measured binding affinities
 - [TDC](https://tdcommons.ai/): Therapeutics Data Commons

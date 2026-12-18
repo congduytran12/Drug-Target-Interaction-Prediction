@@ -1,0 +1,21 @@
+{
+  "target": "pKd = 9 - log10(Kd in nM)",
+  "split": "random 70/10/20, seed 1",
+  "epochs_run": 35,
+  "all_pairs": {
+    "n_test": 8375,
+    "rmse": 0.6519480905031707,
+    "pearson": 0.8737617518512585,
+    "spearman": 0.807698257813354,
+    "ci": 0.871704281457742
+  },
+  "uncensored_pairs": {
+    "n_test": 4432,
+    "rmse": 0.8520173261703342,
+    "pearson": 0.8269761780638648,
+    "spearman": 0.8167396309896227,
+    "ci": 0.8183596889567594
+  },
+  "censored_at_pKd5_share": 0.47080597014925374,
+  "censored_predicted_le_5.5": 0.9464874461070251
+}

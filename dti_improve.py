@@ -118,7 +118,9 @@ dz = cached(f"features/drug_{tag}.npz", lambda: dict(zip(["morgan", "desc"], dru
 tz = cached(f"features/target_{tag}.npz", lambda: {"kmer": np.array([protein_features(t) for t in targets]), "keys": np.array(targets, dtype=object)})
 D_IDX = {s: i for i, s in enumerate(dz["keys"])}
 T_IDX = {s: i for i, s in enumerate(tz["keys"])}
-DRUG = {"morgan": dz["morgan"], "desc": dz["desc"]}
+_desc = np.nan_to_num(dz["desc"].astype(np.float64), nan=0.0, posinf=0.0, neginf=0.0)
+_desc = np.sign(_desc) * np.log1p(np.abs(_desc))   # a few RDKit descriptors reach 1e10 or more: signed log keeps them finite and comparable
+DRUG = {"morgan": dz["morgan"], "desc": _desc.astype(np.float32)}
 TARGET = {"kmer": tz["kmer"]}
 
 
@@ -260,6 +262,8 @@ def run(name, split, seed):
             bad += 1
             if bad >= 8:
                 break
+    if best_state is None:
+        raise RuntimeError(f"{name}: validation error was never finite (NaN in the features?)")
     net.load_state_dict(best_state)
     net.eval()
     with torch.no_grad():

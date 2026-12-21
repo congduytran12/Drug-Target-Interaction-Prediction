@@ -1,40 +1,46 @@
 <!DOCTYPE html>
-<html >
+<html lang="en">
 <!--From https://codepen.io/frytyler/pen/EGdtg-->
 <head>
   <meta charset="UTF-8">
-  <title>DTI</title>
-  <link href='https://fonts.googleapis.com/css?family=Pacifico' rel='stylesheet' type='text/css'>
-<link href='https://fonts.googleapis.com/css?family=Arimo' rel='stylesheet' type='text/css'>
-<link href='https://fonts.googleapis.com/css?family=Hind:300' rel='stylesheet' type='text/css'>
-<link href='https://fonts.googleapis.com/css?family=Open+Sans+Condensed:300' rel='stylesheet' type='text/css'>
-<link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
-  
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Drug-target binding affinity predictor</title>
+  <link href='https://fonts.googleapis.com/css?family=Open+Sans' rel='stylesheet' type='text/css'>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
 </head>
 
 <body>
- <div class="login">
+ <main class="login">
 	<h1>Predict Binding Affinity</h1>
 
-     <!-- Main Input For Receiving Query to our ML -->
-    <form action="{{ url_for('predict') }}" method="post">
-    	<input type="text" name="drug" placeholder="Drug SMILES" required="required" />
-        <input type="text" name="target" placeholder="Protein Sequence" required="required" />
+    <form action="{{ url_for('predict') }}" method="post" id="predict-form">
+        <label for="drug">Drug (SMILES)</label>
+        <input type="text" id="drug" name="drug" placeholder="e.g. CC(=O)Oc1ccccc1C(=O)O" value="{{ drug or '' }}"
+               required autocomplete="off" autocapitalize="off" spellcheck="false" />
+        <label for="target">Protein sequence</label>
+        <input type="text" id="target" name="target" placeholder="One-letter amino acids, e.g. MKTAYIAKQR..." value="{{ target or '' }}"
+               required autocomplete="off" autocapitalize="characters" spellcheck="false" />
         <button type="submit" class="btn btn-primary btn-block btn-large">Predict</button>
+        <button type="button" class="link-btn" id="fill-example">Fill in an example (aspirin + a short protein)</button>
     </form>
 
-   <br>
-   <br>
-   {{ prediction_text }}
+    {% if prediction_text %}
+    <div class="result{% if is_error %} error{% endif %}" role="{{ 'alert' if is_error else 'status' }}">{{ prediction_text }}</div>
+    {% endif %}
 
-   <p style="font-size:13px; line-height:1.4; color:#ccc; margin-top:20px;">
-     <strong>Note:</strong> a high score does not mean the drug binds this protein. The model has no
-     drug-protein interaction layer and can predict high values for pairs that do not interact,
-     so read the result as a rough estimate, not as evidence of binding.
-   </p>
+    <p class="note">
+      <strong>Note:</strong> a high score does not mean the drug binds this protein. The model has no
+      drug-protein interaction layer and can predict high values for pairs that do not interact,
+      so read the result as a rough estimate, not as evidence of binding.
+    </p>
+ </main>
 
- </div>
-
-
+ <script>
+   document.getElementById('fill-example').addEventListener('click', function () {
+     document.getElementById('drug').value = 'CC(=O)Oc1ccccc1C(=O)O';
+     document.getElementById('target').value = 'MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVKALPDAQFEVV';
+     document.getElementById('drug').focus();
+   });
+ </script>
 </body>
 </html>

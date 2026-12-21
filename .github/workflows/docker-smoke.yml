@@ -1,7 +1,7 @@
 name: Docker smoke test
 
 # Pulls the published image from Docker Hub, runs it on a GitHub-hosted runner (not on a local machine)
-# and checks the web page and the JSON API. Runs after "Docker publish" succeeds, every Monday, or by hand.
+# and checks the web page, the JSON API and the batch API. Runs after "Docker publish" succeeds, every Monday, or by hand.
 on:
   workflow_run:
     workflows: ["Docker publish"]
@@ -57,6 +57,25 @@ jobs:
           assert 6.0 <= pkd <= 6.5, f"pKd {pkd} is outside the expected 6.0-6.5 (earlier runs gave 6.27)"
           assert r["kd_nM"] > 0
           print("pKd ok:", round(pkd, 2))
+          PY
+
+      - name: Predict many pairs through the batch API (JSON and CSV, one pair invalid)
+        run: |
+          curl -fsS -X POST http://localhost:5000/predict_batch \
+            -H 'Content-Type: application/json' \
+            -d '{"pairs": [{"drug": "CC(=O)Oc1ccccc1C(=O)O", "target": "MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVKALPDAQFEVV"}, {"drug": "not a smiles", "target": "MKT"}]}' | tee batch.json
+          echo
+          printf 'drug,target\nCC(=O)Oc1ccccc1C(=O)O,MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVKALPDAQFEVV\n' > pairs.csv
+          curl -fsS -X POST http://localhost:5000/predict_batch -H 'Content-Type: text/csv' --data-binary @pairs.csv | tee batch.csv
+          python3 - <<'PY'
+          import csv, json
+          rows = json.load(open("batch.json"))["results"]
+          assert len(rows) == 2, rows
+          assert 6.0 <= rows[0]["pKd"] <= 6.5 and rows[0]["error"] is None, rows[0]
+          assert rows[1]["pKd"] is None and "Invalid drug" in rows[1]["error"], rows[1]
+          lines = list(csv.DictReader(open("batch.csv")))
+          assert len(lines) == 1 and 6.0 <= float(lines[0]["pKd"]) <= 6.5, lines
+          print("batch ok")
           PY
 
       - name: Reject invalid input

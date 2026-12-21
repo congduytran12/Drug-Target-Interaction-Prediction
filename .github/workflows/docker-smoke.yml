@@ -1,0 +1,75 @@
+name: Docker smoke test
+
+# Pulls the published image from Docker Hub, runs it on a GitHub-hosted runner (not on a local machine)
+# and checks the web page and the JSON API. Runs after "Docker publish" succeeds, every Monday, or by hand.
+on:
+  workflow_run:
+    workflows: ["Docker publish"]
+    types: [completed]
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Image tag to test
+        default: latest
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: congduytran12/dti-prediction
+
+jobs:
+  smoke:
+    # After a publish run, only test when that run succeeded.
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Pull and start the container
+        run: |
+          TAG="${{ github.event.inputs.tag || 'latest' }}"
+          docker pull "$IMAGE:$TAG"
+          docker run -d --name dti -p 5000:5000 "$IMAGE:$TAG"
+
+      - name: Wait until the server answers
+        run: |
+          for i in $(seq 1 60); do
+            if curl -fsS -o /dev/null http://localhost:5000/; then echo "up after $((i*2)) s"; exit 0; fi
+            sleep 2
+          done
+          echo "server did not start"; docker logs dti; exit 1
+
+      - name: Check the web page
+        run: curl -fsS http://localhost:5000/ | grep -qi "drug"
+
+      - name: Predict through the API (aspirin and an example protein)
+        run: |
+          curl -fsS -X POST http://localhost:5000/predict_api \
+            -H 'Content-Type: application/json' \
+            -d '{"drug": "CC(=O)Oc1ccccc1C(=O)O", "target": "MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVKALPDAQFEVV"}' | tee result.json
+          echo
+          python3 - <<'PY'
+          import json
+          r = json.load(open("result.json"))
+          pkd = r["binding_affinity"]
+          assert 6.0 <= pkd <= 6.5, f"pKd {pkd} is outside the expected 6.0-6.5 (earlier runs gave 6.27)"
+          assert r["kd_nM"] > 0
+          print("pKd ok:", round(pkd, 2))
+          PY
+
+      - name: Reject invalid input
+        run: |
+          code=$(curl -s -o /dev/null -w '%{http_code}' -X POST http://localhost:5000/predict_api \
+            -H 'Content-Type: application/json' -d '{"drug": "not a smiles", "target": "MKT"}')
+          test "$code" = 400 || { echo "expected 400 for an invalid SMILES, got $code"; exit 1; }
+          code=$(curl -s -o /dev/null -w '%{http_code}' -X POST http://localhost:5000/predict_api \
+            -H 'Content-Type: application/json' -d '{"drug": "CCO", "target": "MKT123"}')
+          test "$code" = 400 || { echo "expected 400 for an invalid protein, got $code"; exit 1; }
+
+      - name: Memory use and logs
+        if: always()
+        run: |
+          docker stats --no-stream dti || true
+          docker logs --tail 50 dti || true

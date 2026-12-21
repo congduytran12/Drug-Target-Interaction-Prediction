@@ -44,10 +44,12 @@ def home():
 def predict():
     drug, target, error = validate(request.form.get("drug"), request.form.get("target"))
     if error:
-        return render_template("index.html", prediction_text=error), 400
+        return render_template("index.html", prediction_text=error, is_error=True,
+                               drug=request.form.get("drug"), target=request.form.get("target")), 400
     pkd = predict_affinity(drug, target)
     text = f"Predicted pKd: {pkd:.2f} (Kd about {kd_nm(pkd):.3g} nM; higher pKd means tighter binding)"
-    return render_template("index.html", prediction_text=text)
+    return render_template("index.html", prediction_text=text,
+                           drug=request.form.get("drug"), target=request.form.get("target"))
 
 
 @app.route("/predict_api", methods=["POST"])

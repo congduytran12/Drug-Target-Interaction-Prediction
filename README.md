@@ -16,6 +16,7 @@ This project implements a Drug-Target Interaction (DTI) prediction system that p
 - **Light to serve**: needs only PyTorch, RDKit and NumPy at run time; a prediction takes milliseconds on a CPU
 - **Web Interface**: User-friendly Flask-based web application
 - **REST API**: JSON-based API endpoint for programmatic access
+- **Batch prediction**: up to 200 drug-target pairs per request as JSON or CSV (`POST /predict_batch`)
 - **Docker Support**: Containerized deployment with health checks
 - **pKd Output**: Predicts pKd = 9 - log10(Kd in nM) (higher means tighter binding) and the matching Kd in nM
 
@@ -147,6 +148,16 @@ curl -X POST http://localhost:5000/predict_api \
 
 **Response:** `{"binding_affinity": 7.08, "kd_nM": 83.8}` for the example above (a pair with no real interaction: see Limitations), where `binding_affinity` is the predicted pKd (higher means tighter binding) and `kd_nM` the corresponding Kd in nM (`10 ** (9 - pKd)`). Earlier versions returned a 0-100 score under the same key. Invalid input returns HTTP 400 with `{"error": "..."}`. The SMILES string must parse with RDKit, and the protein sequence must use only the 20 standard amino-acid letters.
 
+**Batch prediction**: `POST /predict_batch` scores up to 200 pairs in one request. Send JSON,
+
+```bash
+curl -X POST http://localhost:5000/predict_batch \
+  -H "Content-Type: application/json" \
+  -d '{"pairs": [{"drug": "CC(=O)Oc1ccccc1C(=O)O", "target": "MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVKALPDAQFEVV"}]}'
+```
+
+and the reply is `{"results": [{"drug": ..., "target": ..., "pKd": ..., "Kd_nM": ..., "error": null}, ...]}`. Or send a CSV with the columns `drug` (or `smiles`) and `target` (or `protein`, `sequence`) and the header `Content-Type: text/csv` (`curl --data-binary @pairs.csv -H "Content-Type: text/csv" ...`) and the reply is a CSV with the same columns. A pair that fails validation gets its own `error` and no prediction; the other pairs are still predicted. More than 200 pairs, or a request that is not in one of these two formats, returns HTTP 400. The combined [ml-demos Space](https://huggingface.co/spaces/congduytran12/ml-demos) has the same feature as a CSV upload.
+
 ## Evaluation
 
 `notebooks/dti_logkd_colab.ipynb` (or `notebooks/dti_logkd_local.py` on a local NVIDIA GPU) retrains the same architecture and hyperparameters to predict **pKd = 9 - log10(Kd in nM)** and tests it on three splits of `BindingDB.csv` (70% train / 10% validation / 20% test, seed 1, 30 epochs, one run each). In the cold splits no test drug (or protein) appears in training or validation.
@@ -220,6 +231,8 @@ What this shows:
 ```
 Drug-Target-Interaction-Prediction/
 ├── app.py                  # Flask web application
+├── batch.py               # Reads and writes the CSV files of batch prediction (also used by the Hugging Face demo)
+├── tests/                 # pytest: batch logic and web API (the model is replaced by a stand-in)
 ├── dti_mlp.py             # Features, network and Predictor shared by app.py and the training scripts
 ├── train_mlp.py           # Trains the deployed model (writes DTI_MLP/)
 ├── prepare_data.py        # Downloads BindingDB_Kd from TDC and writes BindingDB.csv

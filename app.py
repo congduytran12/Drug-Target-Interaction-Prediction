@@ -1,8 +1,9 @@
 import os
 
-from flask import Flask, jsonify, render_template, request
+from flask import Flask, Response, jsonify, render_template, request
 from rdkit import Chem, RDLogger
 
+import batch
 from dti_mlp import Predictor
 
 RDLogger.DisableLog("rdApp.*")
@@ -11,6 +12,7 @@ AMINO_ACIDS = set("ACDEFGHIKLMNPQRSTVWY")
 MAX_LENGTH = 5000
 
 app = Flask(__name__)
+app.config["MAX_CONTENT_LENGTH"] = 3 * 1024 * 1024  # 200 pairs of the longest allowed drug and protein fit easily
 dti_model = Predictor(os.path.join(os.path.dirname(os.path.abspath(__file__)), "DTI_MLP", "model.pt"))
 
 
@@ -62,6 +64,28 @@ def predict_api():
         return jsonify(error=error), 400
     pkd = predict_affinity(drug, target)
     return jsonify(binding_affinity=pkd, kd_nM=kd_nm(pkd))
+
+
+@app.route("/predict_batch", methods=["POST"])
+def predict_batch():
+    """Many pairs in one request: JSON {"pairs": [{"drug": ..., "target": ...}]} or a CSV body (Content-Type: text/csv)."""
+    as_csv = request.mimetype == "text/csv"
+    try:
+        if as_csv:
+            pairs = batch.read_pairs(request.get_data(as_text=True))
+        else:
+            payload = request.get_json(silent=True)
+            items = payload.get("pairs") if isinstance(payload, dict) else None
+            if not isinstance(items, list) or not all(isinstance(i, dict) for i in items):
+                raise ValueError('Send JSON like {"pairs": [{"drug": "<SMILES>", "target": "<protein sequence>"}]} '
+                                 "or a CSV with the columns drug and target and the header Content-Type: text/csv.")
+            pairs = batch.check_count([(str(i.get("drug") or ""), str(i.get("target") or "")) for i in items])
+    except ValueError as err:
+        return jsonify(error=str(err)), 400
+    rows = batch.predict_pairs(pairs, validate, predict_affinity)
+    if as_csv:
+        return Response(batch.to_csv(rows), mimetype="text/csv")
+    return jsonify(results=rows)
 
 
 if __name__ == "__main__":

@@ -4,6 +4,8 @@
 
 A web application for predicting binding affinity (pKd) between drugs and protein targets: a small neural network on Morgan fingerprints and protein k-mer frequencies, trained on BindingDB_Kd.
 
+**Live demo:** https://huggingface.co/spaces/congduytran12/ml-demos (Drug-target affinity tab; free shared hardware, so the first request may be slow).
+
 ## Overview
 
 This project implements a Drug-Target Interaction (DTI) prediction system that predicts the binding affinity between drug molecules (SMILES notation) and protein targets (amino acid sequences). The deployed model is an MLP on a Morgan count fingerprint of the drug and amino-acid, dipeptide and conjoint-triad frequencies of the protein, trained on the BindingDB_Kd dataset and served by a Flask web application. It replaced the earlier DeepPurpose Transformer + CNN model, which was less accurate on the random split (see Evaluation).

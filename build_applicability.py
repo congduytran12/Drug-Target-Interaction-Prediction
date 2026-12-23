@@ -211,6 +211,17 @@ def draw(path, bins, levels):
     plt.close(fig)
 
 
+def stop_if_model_changed(model_dir, expected_sha256):
+    """Exit unless the model in model_dir is still the one whose hash was taken before the build started.
+
+    The build takes minutes and ends by recording the hash of the model its numbers belong to; a model replaced
+    while it ran (a retraining that finished) must not get applicability data measured on the old one.
+    """
+    if applicability.model_sha256(model_dir) != expected_sha256:
+        raise SystemExit("The model files in %s changed while the applicability data was being built, so nothing was "
+                         "written. Run build_applicability.py again." % model_dir)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--data", default="BindingDB.csv")
@@ -225,6 +236,7 @@ def main():
     train, val, test = split_pairs(df, args.seed)
     print("%d pairs | train %d, validation %d, test %d" % (len(df), len(train), len(val), len(test)))
 
+    model_sha256 = applicability.model_sha256(args.model_dir)  # taken before the model is loaded, checked again before writing
     predictor = Predictor(os.path.join(args.model_dir, "model.pt"))
     with open(os.path.join(args.model_dir, "metrics.json"), encoding="utf-8") as f:
         metrics = json.load(f)
@@ -241,7 +253,7 @@ def main():
     smiles, indptr, indices, keys, empty = training_arrays(train)
     info = {
         "version": 1,
-        "model_sha256": applicability.model_sha256(args.model_dir),
+        "model_sha256": model_sha256,
         "split": metrics["split"],
         "fingerprint": {"type": "Morgan, set bits", "radius": applicability.FP_RADIUS, "n_bits": applicability.FP_SIZE,
                         "similarity": "Tanimoto"},
@@ -272,6 +284,7 @@ def main():
     for i in sample:
         if indptr[i + 1] > indptr[i]:
             assert domain.closest(Chem.MolFromSmiles(smiles[i]))[1] == 1.0, "a training drug must be closest to itself: " + smiles[i]
+    stop_if_model_changed(args.model_dir, model_sha256)
     applicability.save(args.model_dir, smiles, indptr, indices, keys, info)
     print("\nwrote %s and %s" % (os.path.join(args.model_dir, "applicability.npz"), os.path.join(args.model_dir, "applicability.json")))
     if args.plot:

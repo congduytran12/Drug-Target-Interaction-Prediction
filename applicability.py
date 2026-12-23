@@ -46,16 +46,39 @@ def protein_key(sequence):
     return hashlib.sha1(seq.encode("ascii")).digest()
 
 
+def model_files(folder):
+    """The files the model in `folder` is stored in: model.pt, or model.pt.part00, part01, ... in order ([] if neither exists)."""
+    path = os.path.join(folder, "model.pt")
+    if os.path.exists(path):
+        return [path]
+    return sorted(glob.glob(path + ".part*"))
+
+
 def model_sha256(folder):
     """SHA-256 of the model file in `folder`: model.pt, or model.pt.part00, part01, ... joined in order (as dti_mlp.Predictor does)."""
-    path = os.path.join(folder, "model.pt")
-    parts = sorted(glob.glob(path + ".part*"))
-    files = parts if parts and not os.path.exists(path) else [path]
+    files = model_files(folder) or [os.path.join(folder, "model.pt")]  # nothing there: opening it raises FileNotFoundError
     digest = hashlib.sha256()
     for name in files:
         with open(name, "rb") as f:
             digest.update(f.read())
     return digest.hexdigest()
+
+
+def check_same_model(folder, info):
+    """Raise ValueError if `info` (applicability.json) was built for a different model than the one in `folder`.
+
+    The labels of a retrained model would otherwise be given by the training data and the measured errors of the
+    model it replaced. Nothing can be compared, and nothing is checked, when the folder holds no model or the info
+    has no hash (the small folders of the tests).
+    """
+    expected = info.get("model_sha256")
+    if not expected or not model_files(folder):
+        return
+    actual = model_sha256(folder)
+    if actual != expected:
+        raise ValueError("The applicability data in %s was built for another model (model_sha256 %s..., but the model "
+                         "there is %s...). Run `python build_applicability.py` again after every retraining."
+                         % (folder, expected[:12], actual[:12]))
 
 
 def fold_text(error):
@@ -64,15 +87,30 @@ def fold_text(error):
 
 
 def save(folder, smiles, indptr, indices, protein_keys, info):
-    """Write applicability.npz and applicability.json (the format Domain.load reads). protein_keys: rows of 20 bytes (SHA-1)."""
+    """Write applicability.npz and applicability.json (the format Domain.load reads). protein_keys: rows of 20 bytes (SHA-1).
+
+    Both files are written under temporary names first. They are moved into place only when both are complete, the
+    json last: it is the file that says what the build was (and Domain.load checks that the npz belongs to it), so
+    a build that dies halfway leaves the previous pair as it was.
+    """
     if any("\n" in s for s in smiles):
         raise ValueError("the SMILES are stored one per line")
-    np.savez_compressed(os.path.join(folder, "applicability.npz"), indptr=np.asarray(indptr, np.int32),
-                        indices=np.asarray(indices, np.uint16), smiles=np.frombuffer("\n".join(smiles).encode("utf-8"), np.uint8),
-                        protein_keys=np.asarray(protein_keys, np.uint8).reshape(-1, 20))
-    with open(os.path.join(folder, "applicability.json"), "w", encoding="utf-8") as f:
-        json.dump(info, f, indent=2)
-        f.write("\n")
+    final = {name: os.path.join(folder, "applicability." + name) for name in ("npz", "json")}
+    temporary = {name: path + ".tmp" for name, path in final.items()}
+    try:
+        with open(temporary["npz"], "wb") as f:  # a file object: savez would add ".npz" to a name that lacks it
+            np.savez_compressed(f, indptr=np.asarray(indptr, np.int32), indices=np.asarray(indices, np.uint16),
+                                smiles=np.frombuffer("\n".join(smiles).encode("utf-8"), np.uint8),
+                                protein_keys=np.asarray(protein_keys, np.uint8).reshape(-1, 20))
+        with open(temporary["json"], "w", encoding="utf-8") as f:
+            json.dump(info, f, indent=2)
+            f.write("\n")
+        os.replace(temporary["npz"], final["npz"])
+        os.replace(temporary["json"], final["json"])
+    finally:
+        for path in temporary.values():  # only what a failure left behind
+            if os.path.exists(path):
+                os.remove(path)
 
 
 class Domain:
@@ -101,12 +139,20 @@ class Domain:
 
     @classmethod
     def load(cls, folder):
+        """Read applicability.npz and .json from `folder`. ValueError if they are not from one build, or were built
+        for another model than the model.pt (or its parts) in the same folder."""
         with np.load(os.path.join(folder, "applicability.npz")) as z:
             indptr, indices = z["indptr"], z["indices"]
             smiles = z["smiles"].tobytes().decode("utf-8").split("\n")
             protein_keys = [bytes(k) for k in z["protein_keys"]]
         with open(os.path.join(folder, "applicability.json"), encoding="utf-8") as f:
             info = json.load(f)
+        training = info.get("training", {})
+        if training.get("n_drugs", len(smiles)) != len(smiles) or training.get("n_proteins", len(protein_keys)) != len(protein_keys):
+            raise ValueError("applicability.npz has %d drugs and %d proteins but applicability.json describes %s and %s: "
+                             "the two files are from different builds. Run `python build_applicability.py` again."
+                             % (len(smiles), len(protein_keys), training.get("n_drugs"), training.get("n_proteins")))
+        check_same_model(folder, info)
         return cls(indptr, indices, smiles, protein_keys, info)
 
     def similarity(self, bits):

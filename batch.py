@@ -3,8 +3,9 @@
 The web API (app.py) and the Hugging Face demo share this file. The model is passed in as functions,
 so the logic is tested without it (tests/test_batch.py).
 
-Passing assess (applicability.Domain.assess) adds three columns that say whether each pair is inside the region
-the model was trained on. Without it the output keeps the original five columns.
+Passing assess (applicability.Domain.assess) adds four columns that say whether each pair is inside the region
+the model was trained on and how large the model's error was on held-out pairs like it. Without it the output
+keeps the original five columns.
 """
 import csv
 import io
@@ -15,7 +16,7 @@ MAX_PAIRS = 200
 DRUG_NAMES = ("drug", "smiles")
 TARGET_NAMES = ("target", "protein", "sequence")
 FIELDS = ("drug", "target", "pKd", "Kd_nM", "error")
-DOMAIN_FIELDS = ("domain", "drug_similarity", "protein_in_training")
+DOMAIN_FIELDS = ("domain", "drug_similarity", "protein_in_training", "typical_error_pKd")
 
 
 def fields(with_domain):

@@ -79,6 +79,9 @@ def test_batch_json_predicts_every_pair_and_marks_the_bad_one(client):
     results = reply.get_json()["results"]
     assert results[0]["pKd"] == 6.0 and results[0]["Kd_nM"] == 1000.0 and results[0]["error"] is None
     assert results[0]["domain"] == "outside" and results[0]["protein_in_training"] is False
+    single = client.post("/predict_api", json={"drug": DRUG, "target": PROTEIN}).get_json()["applicability"]
+    assert results[0]["typical_error_pKd"] == single["typical_error_pKd"] > 0  # the same number the single call gives
+    assert results[1]["typical_error_pKd"] is None
     assert "Invalid drug" in results[1]["error"] and results[1]["pKd"] is None and results[1]["domain"] is None
     assert "Invalid protein" in results[2]["error"] and results[2]["drug_similarity"] is None
 
@@ -88,8 +91,9 @@ def test_batch_csv_in_csv_out(client):
     reply = client.post("/predict_batch", data=body, content_type="text/csv")
     assert reply.status_code == 200 and reply.mimetype == "text/csv"
     lines = reply.get_data(as_text=True).splitlines()
-    assert lines[0] == "drug,target,pKd,Kd_nM,error,domain,drug_similarity,protein_in_training"
-    assert ",6.0,1000.0,,outside," in lines[1] and lines[1].endswith(",False")
+    assert lines[0] == "drug,target,pKd,Kd_nM,error,domain,drug_similarity,protein_in_training,typical_error_pKd"
+    single = client.post("/predict_api", json={"drug": DRUG, "target": PROTEIN}).get_json()["applicability"]
+    assert ",6.0,1000.0,,outside," in lines[1] and lines[1].endswith(",False,%s" % single["typical_error_pKd"])
 
 
 @pytest.mark.parametrize("kwargs", [

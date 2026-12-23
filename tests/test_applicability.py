@@ -145,6 +145,73 @@ def test_files_written_by_save_are_read_back_unchanged(tmp_path):
         applicability.save(str(tmp_path), ["C\nC"], [0, 1], [1], keys, info)
 
 
+def saved_domain(folder, model_bytes=None):
+    """tiny_domain written to `folder`, with the hash of a stand-in model file that is written next to it."""
+    domain, (indptr, indices, keys, info) = tiny_domain()
+    if model_bytes is not None:
+        (folder / "model.pt").write_bytes(model_bytes)
+        info = {**info, "model_sha256": applicability.model_sha256(str(folder))}
+    applicability.save(str(folder), domain.smiles, indptr, indices, keys, info)
+    return domain, (indptr, indices, keys, info)
+
+
+def test_load_refuses_data_that_was_built_for_another_model(tmp_path):
+    saved_domain(tmp_path, b"model of the first training run")
+    assert applicability.Domain.load(str(tmp_path)).smiles  # the model is the one it was built for
+    (tmp_path / "model.pt").write_bytes(b"model of the second training run")  # retrained, applicability not rebuilt
+    with pytest.raises(ValueError, match="another model.*build_applicability.py"):
+        applicability.Domain.load(str(tmp_path))
+
+
+def test_the_model_may_be_stored_in_parts(tmp_path):
+    """The deployed model is model.pt.part00, part01, ...: the hash is taken over the parts in order."""
+    saved_domain(tmp_path, b"A-part|B-part|C-part")
+    (tmp_path / "model.pt").rename(tmp_path / "model.pt.part00")
+    (tmp_path / "model.pt.part00").write_bytes(b"A-part|")
+    (tmp_path / "model.pt.part01").write_bytes(b"B-part|")
+    (tmp_path / "model.pt.part02").write_bytes(b"C-part")
+    assert applicability.Domain.load(str(tmp_path)).smiles
+    (tmp_path / "model.pt.part01").write_bytes(b"another part")
+    with pytest.raises(ValueError, match="another model"):
+        applicability.Domain.load(str(tmp_path))
+
+
+def test_nothing_is_compared_when_there_is_no_model_next_to_the_files(tmp_path):
+    """Small folders (the tests', a copy of the two applicability files) have no model to compare with."""
+    domain, (indptr, indices, keys, info) = tiny_domain()
+    applicability.save(str(tmp_path), domain.smiles, indptr, indices, keys, {**info, "model_sha256": "0" * 64})
+    assert applicability.Domain.load(str(tmp_path)).smiles == domain.smiles
+
+
+def test_load_refuses_an_npz_and_a_json_from_different_builds(tmp_path):
+    """What a build that died between its two moves would leave: new numbers of drugs in one file, old in the other."""
+    old_dir, new_dir = tmp_path / "old", tmp_path / "new"
+    old_dir.mkdir(), new_dir.mkdir()
+    saved_domain(old_dir)
+    domain, (indptr, indices, keys, info) = tiny_domain(smiles=SMILES[:12])
+    applicability.save(str(new_dir), domain.smiles, indptr, indices, keys, info)
+    (new_dir / "applicability.json").write_bytes((old_dir / "applicability.json").read_bytes())
+    with pytest.raises(ValueError, match="different builds"):
+        applicability.Domain.load(str(new_dir))
+
+
+def test_a_save_that_fails_halfway_leaves_the_previous_files(tmp_path, monkeypatch):
+    domain, (indptr, indices, keys, info) = saved_domain(tmp_path)
+    before = {name: (tmp_path / name).read_bytes() for name in ("applicability.npz", "applicability.json")}
+
+    def disk_full(*args, **kwargs):
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(applicability.json, "dump", disk_full)  # the npz is complete by then, the json is not
+    bigger, (indptr2, indices2, keys2, info2) = tiny_domain(smiles=SMILES[:12])
+    with pytest.raises(OSError, match="No space"):
+        applicability.save(str(tmp_path), bigger.smiles, indptr2, indices2, keys2, info2)
+    assert {name: (tmp_path / name).read_bytes() for name in before} == before
+    assert sorted(os.listdir(tmp_path)) == sorted(before)  # no temporary files left behind
+    monkeypatch.undo()
+    assert applicability.Domain.load(str(tmp_path)).smiles == domain.smiles
+
+
 def test_a_domain_must_have_one_smiles_per_fingerprint():
     with pytest.raises(ValueError, match="SMILES"):
         applicability.Domain([0, 1, 2], [1, 2], ["C"], [], {"thresholds": {"far": 0.5, "close": 0.7}})

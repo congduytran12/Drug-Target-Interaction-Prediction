@@ -111,3 +111,13 @@ def test_ordering_check_passes_when_every_level_is_clearly_worse():
 def test_ordering_check_names_the_level_that_breaks_it(values, fragment):
     problems = build.ordering_problems(levels(*values), "validation")
     assert problems and all(p.startswith("validation: ") for p in problems) and any(fragment in p for p in problems)
+
+
+def test_the_build_stops_when_the_model_is_replaced_while_it_runs(tmp_path):
+    model = tmp_path / "model.pt"
+    model.write_bytes(b"model the build started with")
+    started_with = applicability.model_sha256(str(tmp_path))
+    build.stop_if_model_changed(str(tmp_path), started_with)  # unchanged: carries on
+    model.write_bytes(b"model that a retraining wrote meanwhile")
+    with pytest.raises(SystemExit, match="changed while.*nothing was written"):
+        build.stop_if_model_changed(str(tmp_path), started_with)

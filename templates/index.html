@@ -1,46 +1,117 @@
 <!DOCTYPE html>
 <html lang="en">
-<!--From https://codepen.io/frytyler/pen/EGdtg-->
 <head>
-  <meta charset="UTF-8">
+  <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
   <title>Drug-target binding affinity predictor</title>
-  <link href='https://fonts.googleapis.com/css?family=Open+Sans' rel='stylesheet' type='text/css'>
   <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
 </head>
-
 <body>
- <main class="login">
-	<h1>Predict Binding Affinity</h1>
+<main>
+  <header>
+    <h1>Drug&ndash;target binding affinity</h1>
+    <p class="lead">Predicts the affinity (pKd, higher means tighter binding) of a drug for a protein from the drug's
+      SMILES and the protein's amino-acid sequence, and tells you whether the pair resembles the data the model
+      was trained on.</p>
+  </header>
 
-    <form action="{{ url_for('predict') }}" method="post" id="predict-form">
-        <label for="drug">Drug (SMILES)</label>
-        <input type="text" id="drug" name="drug" placeholder="e.g. CC(=O)Oc1ccccc1C(=O)O" value="{{ drug or '' }}"
-               required autocomplete="off" autocapitalize="off" spellcheck="false" />
-        <label for="target">Protein sequence</label>
-        <input type="text" id="target" name="target" placeholder="One-letter amino acids, e.g. MKTAYIAKQR..." value="{{ target or '' }}"
-               required autocomplete="off" autocapitalize="characters" spellcheck="false" />
-        <button type="submit" class="btn btn-primary btn-block btn-large">Predict</button>
-        <button type="button" class="link-btn" id="fill-example">Fill in an example (aspirin + a short protein)</button>
-    </form>
+  {% if error %}
+  <div class="banner error" role="alert" id="form-error">{{ error }}</div>
+  {% endif %}
 
-    {% if prediction_text %}
-    <div class="result{% if is_error %} error{% endif %}" role="{{ 'alert' if is_error else 'status' }}">{{ prediction_text }}</div>
-    {% endif %}
+  <form id="predict-form" class="card" method="post" action="{{ url_for('predict') }}#result">
+    <div class="field">
+      <label for="drug">Drug <span class="hint">SMILES string</span></label>
+      <input type="text" id="drug" name="drug" value="{{ drug or '' }}" required
+             placeholder="CC(=O)Oc1ccccc1C(=O)O" class="mono"
+             autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"
+             {% if error and error_field == 'drug' %}aria-invalid="true" aria-describedby="form-error"{% endif %}>
+    </div>
+    <div class="field">
+      <label for="target">Protein <span class="hint">amino-acid sequence, one-letter codes, no FASTA header</span></label>
+      <textarea id="target" name="target" rows="5" required class="mono"
+                placeholder="MSHHWGYGKHNGPEHWHKDFPIAKGERQSPVDIDTHTAKYDPSLKPL..."
+                autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false"
+                {% if error and error_field == 'target' %}aria-invalid="true" aria-describedby="form-error"{% endif %}>{{ target or '' }}</textarea>
+    </div>
+    <div class="actions">
+      <button type="submit" class="primary">Predict</button>
+    </div>
+    <div class="examples" id="examples" hidden>
+      <p class="hint">Or try carbonic anhydrase II with a drug that gets each label:</p>
+      <div class="chips">
+        {% for ex in examples %}
+        <button type="button" class="chip" data-drug="{{ ex.drug }}">{{ ex.label }}</button>
+        {% endfor %}
+      </div>
+    </div>
+  </form>
 
-    <p class="note">
-      <strong>Note:</strong> a high score does not mean the drug binds this protein. The model has no
-      drug-protein interaction layer and can predict high values for pairs that do not interact,
-      so read the result as a rough estimate, not as evidence of binding.
-    </p>
- </main>
+  {% if result %}
+  {% set d = result.domain %}
+  <section id="result" class="card result" aria-labelledby="result-title" tabindex="-1">
+    <h2 id="result-title">Predicted binding affinity</h2>
+    <p class="numbers"><span class="big">pKd {{ result.pkd }}</span> <span class="sub">Kd &asymp; {{ result.kd }}</span></p>
+    <div class="domain domain-{{ d['domain'] }}">
+      <p class="badge"><span class="icon" aria-hidden="true">{{ {'inside': '✓', 'edge': '!', 'outside': '✕'}[d['domain']] }}</span>
+        {{ {'inside': 'Inside the model’s domain', 'edge': 'At the edge of the model’s domain', 'outside': 'Outside the model’s domain'}[d['domain']] }}</p>
+      <p>{{ d['message'] }}</p>
+      <dl>
+        <dt>Closest training drug</dt>
+        <dd><code>{{ d['nearest_training_drug'] }}</code> (Tanimoto similarity {{ '%.3f' % d['drug_similarity'] }})</dd>
+        <dt>Protein in the training data</dt>
+        <dd>{{ 'Yes' if d['protein_in_training'] else 'No' }}</dd>
+      </dl>
+    </div>
+  </section>
+  {% endif %}
 
- <script>
-   document.getElementById('fill-example').addEventListener('click', function () {
-     document.getElementById('drug').value = 'CC(=O)Oc1ccccc1C(=O)O';
-     document.getElementById('target').value = 'MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVKALPDAQFEVV';
-     document.getElementById('drug').focus();
-   });
- </script>
+  <section class="notes" aria-labelledby="notes-title">
+    <h2 id="notes-title">How to read the result</h2>
+    <ul>
+      <li><strong>pKd</strong> = 9 &minus; log<sub>10</sub>(Kd in nM). pKd 9 is a Kd of 1 nM, pKd 6 is 1 &micro;M.</li>
+      <li><strong>A high score does not mean the drug binds this protein.</strong> The model has no drug&ndash;protein
+        interaction layer and can predict high values for pairs that do not interact, so read the result as a rough
+        estimate, not as evidence of binding.</li>
+      <li><strong>The domain label</strong> compares the drug and protein with the {{ '{:,}'.format(training.n_drugs) }}
+        drugs and {{ '{:,}'.format(training.n_proteins) }} proteins the model was trained on. <em>Inside</em>: the
+        closest training drug has a Tanimoto similarity of at least {{ '%.2f' % thresholds.close }} and the protein was
+        in training. <em>Edge</em>: similarity {{ '%.2f' % thresholds.far }} to {{ '%.2f' % thresholds.close }}.
+        <em>Outside</em>: similarity below {{ '%.2f' % thresholds.far }}, or this exact protein sequence was not in
+        training. The typical errors come from held-out test pairs in the same group.</li>
+    </ul>
+  </section>
+</main>
+
+<script>
+  (function () {
+    var form = document.getElementById('predict-form');
+    var drug = document.getElementById('drug');
+    var target = document.getElementById('target');
+    var submit = form.querySelector('button[type=submit]');
+    var protein = {{ example_protein|tojson }};
+
+    document.getElementById('examples').hidden = false;
+    form.querySelectorAll('.chip').forEach(function (chip) {
+      chip.addEventListener('click', function () {
+        drug.value = chip.getAttribute('data-drug');
+        target.value = protein;
+        submit.focus();
+      });
+    });
+    form.addEventListener('submit', function () {
+      submit.disabled = true;
+      submit.textContent = 'Predicting\u2026';
+    });
+    // coming back with the browser's back button shows the page from memory, with the button still disabled
+    window.addEventListener('pageshow', function (event) {
+      if (event.persisted) {
+        submit.disabled = false;
+        submit.textContent = 'Predict';
+      }
+    });
+  })();
+</script>
 </body>
 </html>

@@ -14,7 +14,8 @@ This project implements a Drug-Target Interaction (DTI) prediction system that p
 
 - **Model**: MLP (2831 inputs, hidden 1024-512-128) on frozen features: Morgan count fingerprint (radius 2, 2048 bits) + protein k-mer frequencies. Weights and test metrics in `DTI_MLP/`
 - **Light to serve**: needs only PyTorch, RDKit and NumPy at run time; a prediction takes milliseconds on a CPU
-- **Web Interface**: User-friendly Flask-based web application
+- **Applicability domain**: every prediction is labelled inside, at the edge of, or outside the region the model was trained on (similarity of the drug to the training drugs, protein seen or not), with the typical error measured for that group on held-out pairs (see Applicability domain)
+- **Web Interface**: Flask web page with example inputs, units for Kd, and the domain label next to the result
 - **REST API**: JSON-based API endpoint for programmatic access
 - **Batch prediction**: up to 200 drug-target pairs per request as JSON or CSV (`POST /predict_batch`)
 - **Docker Support**: Containerized deployment with health checks
@@ -105,6 +106,8 @@ The training process:
 2. `train_mlp.py` filters Kd to 0.001-1,000,000 nM, converts it to pKd and averages duplicated drug-target pairs
 3. Trains the model and saves it to `DTI_MLP/` together with the test metrics (`metrics.json`)
 
+After every retraining run `python build_applicability.py`: it rewrites `DTI_MLP/applicability.npz` and `applicability.json`, which the web app uses to label predictions (see Applicability domain). `pytest` fails while these files belong to another model.
+
 ## Usage
 
 ### Running the Web Application
@@ -121,7 +124,10 @@ The application will be available at `http://localhost:5000`
 2. Enter:
    - **Drug SMILES**: The SMILES representation of the drug molecule
    - **Protein Sequence**: The amino acid sequence of the target protein
-3. Click "Predict" to get the binding affinity prediction
+   - or click one of the three example buttons (carbonic anhydrase II with a drug that is inside, at the edge of, or outside the domain)
+3. Click "Predict" to get the predicted pKd, the Kd with a readable unit, the domain label with its explanation, the closest training drug and whether the protein was in the training data
+
+![The web page after a prediction at the edge of the domain](docs/web-page.png)
 
 **Example Input:**
 - Drug SMILES: `CC(C)CC1=CC=C(C=C1)C(C)C(O)=O`
@@ -146,7 +152,16 @@ curl -X POST http://localhost:5000/predict_api \
   -d '{"drug": "CC(C)CC1=CC=C(C=C1)C(C)C(O)=O", "target": "MSKGEELFTGVVPILVEL..."}'
 ```
 
-**Response:** `{"binding_affinity": 7.08, "kd_nM": 83.8}` for the example above (a pair with no real interaction: see Limitations), where `binding_affinity` is the predicted pKd (higher means tighter binding) and `kd_nM` the corresponding Kd in nM (`10 ** (9 - pKd)`). Earlier versions returned a 0-100 score under the same key. Invalid input returns HTTP 400 with `{"error": "..."}`. The SMILES string must parse with RDKit, and the protein sequence must use only the 20 standard amino-acid letters.
+**Response** for the example above (a pair with no real interaction: see Limitations):
+
+```json
+{"binding_affinity": 7.08, "kd_nM": 83.8,
+ "applicability": {"domain": "outside", "drug_similarity": 0.37, "protein_in_training": false,
+                   "nearest_training_drug": "CC(C)C[C@H](NC(=O)[C@@H](O)[C@H](N)Cc1ccccc1)C(=O)O",
+                   "typical_error_pKd": 1.37, "message": "This exact protein sequence was not in the training data ..."}}
+```
+
+`binding_affinity` is the predicted pKd (higher means tighter binding) and `kd_nM` the corresponding Kd in nM (`10 ** (9 - pKd)`). Earlier versions returned a 0-100 score under the same key. `applicability` says how close the pair is to the training data: `domain` is `inside`, `edge` or `outside`, `drug_similarity` the Tanimoto similarity (0 to 1) of the drug to its closest training drug (`nearest_training_drug`), `protein_in_training` whether this exact sequence was trained on, `typical_error_pKd` the RMSE of the model on held-out pairs in the same group (inside, edge, outside with a far drug, or outside with a new protein), and `message` a sentence for people. Here the label is `outside` for two reasons: GFP was not in the training data and ibuprofen is unlike every training drug. Invalid input returns HTTP 400 with `{"error": "..."}`. The SMILES string must parse with RDKit, and the protein sequence must use only the 20 standard amino-acid letters.
 
 **Batch prediction**: `POST /predict_batch` scores up to 200 pairs in one request. Send JSON,
 
@@ -156,7 +171,7 @@ curl -X POST http://localhost:5000/predict_batch \
   -d '{"pairs": [{"drug": "CC(=O)Oc1ccccc1C(=O)O", "target": "MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVKALPDAQFEVV"}]}'
 ```
 
-and the reply is `{"results": [{"drug": ..., "target": ..., "pKd": ..., "Kd_nM": ..., "error": null}, ...]}`. Or send a CSV with the columns `drug` (or `smiles`) and `target` (or `protein`, `sequence`) and the header `Content-Type: text/csv` (`curl --data-binary @pairs.csv -H "Content-Type: text/csv" ...`) and the reply is a CSV with the same columns. A pair that fails validation gets its own `error` and no prediction; the other pairs are still predicted. More than 200 pairs, or a request that is not in one of these two formats, returns HTTP 400. The combined [ml-demos Space](https://huggingface.co/spaces/congduytran12/ml-demos) has the same feature as a CSV upload.
+and the reply is `{"results": [{"drug": ..., "target": ..., "pKd": ..., "Kd_nM": ..., "error": null, "domain": "outside", "drug_similarity": 0.41, "protein_in_training": false}, ...]}`. Or send a CSV with the columns `drug` (or `smiles`) and `target` (or `protein`, `sequence`) and the header `Content-Type: text/csv` (`curl --data-binary @pairs.csv -H "Content-Type: text/csv" ...`) and the reply is a CSV with the columns `drug,target,pKd,Kd_nM,error,domain,drug_similarity,protein_in_training` (the last three were added after the first five, so a reader that picks columns by position keeps working). A pair that fails validation gets its own `error`, no prediction and empty `domain` columns; the other pairs are still predicted. More than 200 pairs, or a request that is not in one of these two formats, returns HTTP 400. The combined [ml-demos Space](https://huggingface.co/spaces/congduytran12/ml-demos) has the same feature as a CSV upload.
 
 ## Evaluation
 
@@ -220,9 +235,43 @@ What this shows:
 - Unseen drugs are still no better than the per-protein average (1.04 against 1.065 ± 0.104), and unseen proteins only about 0.02 to 0.04 under the per-drug average. This matches the single-run result above.
 - Dropping the censored pairs gives the lowest error on measured values (0.841), but the model then predicts a strong binder for almost every weak one (only 14.6% of them are predicted at or below 5.5), so it is useless for telling binders from non-binders. The censored loss keeps the accuracy on measured values of plain `mse`, but it does not improve the all-pairs RMSE either, because the test labels at pKd 5 are scored as if they were exact.
 
+## Applicability domain
+
+The error of this model depends on how close a pair is to its training data, so every prediction carries a label (web page, `/predict_api`, `/predict_batch`). `applicability.py` computes it from two things: the Tanimoto similarity of the drug's Morgan fingerprint (radius 2, 2048 bits, the fingerprint the model itself uses, reduced to its set bits) to the most similar of the 7,312 training drugs, and whether this exact protein sequence is one of the 1,005 training proteins.
+
+![RMSE of the deployed model on its held-out test pairs, by similarity of the drug to its closest training drug (left) and by label (right)](docs/applicability.png)
+
+Measured on the 8,375 held-out test pairs of the deployed model. RMSE is in pKd units (1.0 = a 10x error in Kd). "Measured labels" leaves out the pairs censored at 10 uM (pKd 5, see Limitations); the interval is 95%, from resampling the pairs.
+
+| Label | Rule | Test pairs | RMSE, measured labels | RMSE, all labels |
+|---|---|---|---|---|
+| inside | similarity 0.70 or more, protein in training | 7,830 (93.5%) | **0.80** (0.77-0.82) | 0.60 |
+| edge | similarity 0.50 to 0.70 | 320 (3.8%) | **0.99** (0.88-1.10) | 1.00 |
+| outside, far drug | similarity below 0.50 | 176 (2.1%) | **1.37** (1.21-1.52) | 1.37 |
+| outside, new protein | protein sequence not in training, any drug | 49 (0.6%) | **1.37** (1.15-1.58) | 1.36 |
+
+What this shows:
+- The test RMSE of 0.65 in the Evaluation section is an average over mostly easy pairs: a random split leaves 93.5% of the test pairs inside the domain. For a drug unlike every training drug, or a protein the model has not seen, the typical error is about 1.4 pKd units, more than 20 times in Kd.
+- The error rises as the similarity falls below about 0.7 (left panel; the bins below 0.5 hold only 39 to 76 pairs each, so their order is not reliable). The thresholds 0.70 and 0.50 are round numbers read from that curve. The same ordering holds on the validation split (0.80, 1.08, 1.69 and 1.41 for the four rows), so it is not an accident of the test set.
+- "All labels" looks better for the inside group only because half of its pairs (50%) are censored at pKd 5, against 1% to 4% in the other groups; compare the groups on measured labels.
+
+Caveats:
+- The label describes the data around a pair, not the correctness of the prediction. A drug far from the training drugs can still be predicted well, an inside pair can be wrong, and the label says nothing about whether the drug binds (see Limitations).
+- The protein is matched by its exact sequence (letters outside the 20 standard ones are ignored). A mutant, an isoform or another species' version of a trained protein therefore counts as new, which errs on the safe side. The new-protein row rests on 49 test pairs, so its error is a rough estimate.
+- The numbers come from one model and one split (seed 1) of BindingDB Kd values; they do not transfer to other data.
+- The run-time part needs only NumPy and RDKit and takes about 0.5 ms per pair.
+
+To rebuild after retraining (needs `BindingDB.csv` and the training requirements, about 15 s on a CPU):
+
+```bash
+python build_applicability.py --plot docs/applicability.png
+```
+
+The script first rebuilds the exact train/validation/test split of `train_mlp.py` and stops, writing nothing, unless the model's RMSE on the rebuilt test pairs equals the one in `DTI_MLP/metrics.json`; this proves the "training drugs" are the ones the model saw. It then writes `DTI_MLP/applicability.npz` (fingerprints and SMILES of the training drugs, hashes of the training proteins) and `DTI_MLP/applicability.json` (thresholds, the table above, the SHA-256 of the model file), and stops if the error no longer rises by at least 10% from inside to edge and from edge to a far drug (and is not at least 10% higher for a new protein than inside), on both the test and the validation split. `pytest` fails while the files belong to another model or to another split of the committed data.
+
 ## Limitations
 
-- The deployed model was trained on a random 70/10/20 split of drug-target pairs (test RMSE 0.65 pKd, Pearson 0.87). For drugs or proteins that are not in BindingDB the error is larger (about 1.0 to 1.2 pKd in the cold splits above), and there the model does not beat a per-protein or per-drug average. Treat predictions for new molecules as a rough ranking.
+- The deployed model was trained on a random 70/10/20 split of drug-target pairs (test RMSE 0.65 pKd, Pearson 0.87). For drugs or proteins that are not in BindingDB the error is larger (about 1.0 to 1.2 pKd in the cold splits above), and there the model does not beat a per-protein or per-drug average. Treat predictions for new molecules as a rough ranking. The web page and the API say when a pair is outside the region the model was trained on (see Applicability domain).
 - The model sees the drug and the protein through separate features and has no interaction layer, so a large part of its accuracy comes from knowing how strongly each drug and each protein binds on average. A pair that does not interact at all can still get a high score: the README example (ibuprofen and GFP) is predicted at pKd 7.08, and a few random proteins get pKd above 7 for ibuprofen even though the mean over 40 random proteins is 5.5. Do not read a single prediction as evidence that a drug binds a protein.
 - 47% of the BindingDB Kd values are censored at 10 uM (pKd 5), which pulls predictions toward that value. Treating them differently in the loss (see above) did not remove the effect, and the deployed model uses plain `mse`.
 
@@ -231,10 +280,12 @@ What this shows:
 ```
 Drug-Target-Interaction-Prediction/
 ├── app.py                  # Flask web application
+├── applicability.py       # Labels a prediction inside / edge / outside the training data (needs only NumPy and RDKit)
 ├── batch.py               # Reads and writes the CSV files of batch prediction (also used by the Hugging Face demo)
-├── tests/                 # pytest: batch logic and web API (the model is replaced by a stand-in)
+├── tests/                 # pytest: batch logic, web page and API (the model is replaced by a stand-in), applicability labels, Dockerfile contents
 ├── dti_mlp.py             # Features, network and Predictor shared by app.py and the training scripts
 ├── train_mlp.py           # Trains the deployed model (writes DTI_MLP/)
+├── build_applicability.py # Measures the error by label on the held-out pairs and writes DTI_MLP/applicability.*; run after training
 ├── prepare_data.py        # Downloads BindingDB_Kd from TDC and writes BindingDB.csv
 ├── train_logkd.py         # Training script for the earlier DeepPurpose pKd model
 ├── dti_improve.py         # Feature, censored-label and multi-seed experiments (frozen features + MLP)
@@ -244,7 +295,10 @@ Drug-Target-Interaction-Prediction/
 ├── BindingDB.csv         # Dataset snapshot (written by prepare_data.py, read by the training and evaluation scripts)
 ├── DTI_MLP/              # Deployed model (loaded by app.py)
 │   ├── model.pt.part00-03   # model.pt split into 4 parts
-│   └── metrics.json
+│   ├── metrics.json
+│   ├── applicability.npz    # training-drug fingerprints and SMILES, training-protein hashes
+│   └── applicability.json   # thresholds, error per label, SHA-256 of the model file
+├── docs/                 # Images of this README (page screenshot, applicability figure)
 ├── data/                 # TDC download cache (created by prepare_data.py, not committed)
 ├── notebooks/            # cold-split evaluation (Colab notebook + local GPU script) and the Colab notebook for dti_improve.py
 ├── static/               # Static web assets

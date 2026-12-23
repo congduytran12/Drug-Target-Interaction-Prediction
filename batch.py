@@ -2,6 +2,9 @@
 
 The web API (app.py) and the Hugging Face demo share this file. The model is passed in as functions,
 so the logic is tested without it (tests/test_batch.py).
+
+Passing assess (applicability.Domain.assess) adds three columns that say whether each pair is inside the region
+the model was trained on. Without it the output keeps the original five columns.
 """
 import csv
 import io
@@ -12,6 +15,12 @@ MAX_PAIRS = 200
 DRUG_NAMES = ("drug", "smiles")
 TARGET_NAMES = ("target", "protein", "sequence")
 FIELDS = ("drug", "target", "pKd", "Kd_nM", "error")
+DOMAIN_FIELDS = ("domain", "drug_similarity", "protein_in_training")
+
+
+def fields(with_domain):
+    """Column names of the result: the original five, plus the domain columns when the pairs were assessed."""
+    return FIELDS + DOMAIN_FIELDS if with_domain else FIELDS
 
 
 def read_pairs(text):
@@ -34,9 +43,10 @@ def check_count(pairs):
     return pairs
 
 
-def predict_pairs(pairs, validate, predict):
+def predict_pairs(pairs, validate, predict, assess=None):
     """One row per pair. validate(drug, target) -> (molecule, sequence, error); predict(molecule, sequence) -> pKd.
 
+    assess(molecule, sequence) -> dict with the DOMAIN_FIELDS is optional (applicability.Domain.assess).
     A pair that fails validation gets an error message and no prediction; the other pairs are not affected.
     """
     rows = []
@@ -44,9 +54,14 @@ def predict_pairs(pairs, validate, predict):
         mol, seq, error = validate(drug, target)
         row = {"drug": (drug or "").strip(), "target": "".join((target or "").split()).upper(),
                "pKd": None, "Kd_nM": None, "error": error}
+        if assess:
+            row.update(dict.fromkeys(DOMAIN_FIELDS))
         if not error:
             pkd = predict(mol, seq)
             row["pKd"], row["Kd_nM"] = round(pkd, 3), float("%.4g" % 10 ** (9 - pkd))
+            if assess:
+                found = assess(mol, seq)
+                row.update({k: found[k] for k in DOMAIN_FIELDS})
         rows.append(row)
     return rows
 
@@ -58,14 +73,17 @@ def safe_cell(value):
 
 def to_csv(rows):
     out = io.StringIO()
-    writer = csv.DictWriter(out, fieldnames=FIELDS, lineterminator="\n")
+    writer = csv.DictWriter(out, fieldnames=fields(bool(rows) and "domain" in rows[0]), lineterminator="\n")
     writer.writeheader()
     writer.writerows({k: safe_cell("" if v is None else v) for k, v in row.items()} for row in rows)
     return out.getvalue()
 
 
-def run_file(path, validate, predict):
-    """For the Hugging Face demo's file upload: (summary text, table rows, path of the result CSV)."""
+def run_file(path, validate, predict, assess=None):
+    """For the Hugging Face demo's file upload: (summary text, table rows, path of the result CSV).
+
+    The table has the columns fields(assess is not None); give the Dataframe component those headers.
+    """
     if not path:
         return "### Choose a file first", None, None
     try:
@@ -73,7 +91,7 @@ def run_file(path, validate, predict):
             pairs = read_pairs(f.read())
     except ValueError as err:
         return "### %s" % err, None, None
-    rows = predict_pairs(pairs, validate, predict)
+    rows = predict_pairs(pairs, validate, predict, assess)
     out = os.path.join(tempfile.mkdtemp(), "dti_results.csv")
     with open(out, "w", encoding="utf-8", newline="") as f:
         f.write(to_csv(rows))
@@ -81,4 +99,7 @@ def run_file(path, validate, predict):
     summary = "### %d of %d pairs predicted" % (len(rows) - failed, len(rows))
     if failed:
         summary += ", %d with an error (see the error column)" % failed
-    return summary, [["" if r[k] is None else r[k] for k in FIELDS] for r in rows], out
+    outside = sum(r.get("domain") == "outside" for r in rows)
+    if outside:
+        summary += ", %d outside the model's applicability domain (less reliable, see the domain column)" % outside
+    return summary, [["" if r[k] is None else r[k] for k in fields(assess is not None)] for r in rows], out

@@ -24,7 +24,7 @@ RUN pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir -r requirements.txt
 
 # Copy application files
-COPY app.py batch.py dti_mlp.py ./
+COPY app.py applicability.py batch.py dti_mlp.py ./
 COPY static/ ./static/
 COPY templates/ ./templates/
 COPY DTI_MLP/ ./DTI_MLP/

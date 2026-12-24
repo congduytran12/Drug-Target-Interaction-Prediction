@@ -4,6 +4,7 @@ from flask import Flask, Response, jsonify, render_template, request
 from rdkit import Chem, RDLogger
 
 import batch
+from applicability import Domain
 from dti_mlp import Predictor
 
 RDLogger.DisableLog("rdApp.*")
@@ -13,7 +14,20 @@ MAX_LENGTH = 5000
 
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 3 * 1024 * 1024  # 200 pairs of the longest allowed drug and protein fit easily
-dti_model = Predictor(os.path.join(os.path.dirname(os.path.abspath(__file__)), "DTI_MLP", "model.pt"))
+MODEL_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "DTI_MLP")
+dti_model = Predictor(os.path.join(MODEL_DIR, "model.pt"))
+domain = Domain.load(MODEL_DIR)   # training drugs and proteins; labels each prediction inside / edge / outside (applicability.py)
+
+# Carbonic anhydrase II, a protein the model was trained on, with three drugs that get three different labels.
+# All three pairs are held-out test pairs of BindingDB: the model never trained on them.
+EXAMPLE_PROTEIN = ("MSHHWGYGKHNGPEHWHKDFPIAKGERQSPVDIDTHTAKYDPSLKPLSVSYDQATSLRILNNGHAFNVEFDDSQDKAVLKGGPLDGTYRLIQFHFHWGSLDGQGSEHTVDKKKYAAELHL"
+                   "VHWNTKYGDFGKAVQQPDGLAVLGIFLKVGSAKPGLQKVVDVLDSIKTKGKSADFTNFDPRGLLPESLDYWTYPGSLTTPPLLECVTWIVLKEPISVSSEQVLKFRKLNFNGEGEPEELM"
+                   "VDNWRPAQPLKNRQIKASFK")
+EXAMPLES = (
+    {"label": "Inside the domain", "drug": "NS(=O)(=O)c1c(F)c(F)c(F)c(F)c1F"},
+    {"label": "Edge of the domain", "drug": "NS(=O)(=O)OCC1CCc2ccccc2O1"},
+    {"label": "Outside the domain", "drug": "NS(=O)(=O)Oc1ccccc1"},
+)
 
 
 def validate(drug, target):
@@ -37,21 +51,34 @@ def kd_nm(pkd):
     return 10 ** (9 - pkd)
 
 
+def format_kd(nm):
+    """Kd with a readable unit: 537 nM, 1.2 µM."""
+    for unit, size in (("mM", 1e6), ("µM", 1e3), ("nM", 1.0)):
+        if float("%.3g" % nm) >= size:
+            return "%.3g %s" % (nm / size, unit)
+    return "%.3g pM" % (nm * 1e3)
+
+
+def render_page(**context):
+    return render_template("index.html", thresholds={"far": domain.far, "close": domain.close}, training=domain.info["training"],
+                           example_protein=EXAMPLE_PROTEIN, examples=EXAMPLES, **context)
+
+
 @app.route("/")
 def home():
-    return render_template("index.html")
+    return render_page()
 
 
 @app.route("/predict", methods=["POST"])
 def predict():
-    drug, target, error = validate(request.form.get("drug"), request.form.get("target"))
+    drug_text, target_text = request.form.get("drug", ""), request.form.get("target", "")
+    drug, target, error = validate(drug_text, target_text)
     if error:
-        return render_template("index.html", prediction_text=error, is_error=True,
-                               drug=request.form.get("drug"), target=request.form.get("target")), 400
+        field = "drug" if error.startswith("Invalid drug") else "target"
+        return render_page(error=error, error_field=field, drug=drug_text, target=target_text), 400
     pkd = predict_affinity(drug, target)
-    text = f"Predicted pKd: {pkd:.2f} (Kd about {kd_nm(pkd):.3g} nM; higher pKd means tighter binding)"
-    return render_template("index.html", prediction_text=text,
-                           drug=request.form.get("drug"), target=request.form.get("target"))
+    result = {"pkd": "%.2f" % pkd, "kd": format_kd(kd_nm(pkd)), "domain": domain.assess(drug, target)}
+    return render_page(result=result, drug=drug_text, target=target_text)
 
 
 @app.route("/predict_api", methods=["POST"])
@@ -63,7 +90,7 @@ def predict_api():
     if error:
         return jsonify(error=error), 400
     pkd = predict_affinity(drug, target)
-    return jsonify(binding_affinity=pkd, kd_nM=kd_nm(pkd))
+    return jsonify(binding_affinity=pkd, kd_nM=kd_nm(pkd), applicability=domain.assess(drug, target))
 
 
 @app.route("/predict_batch", methods=["POST"])
@@ -82,7 +109,7 @@ def predict_batch():
             pairs = batch.check_count([(str(i.get("drug") or ""), str(i.get("target") or "")) for i in items])
     except ValueError as err:
         return jsonify(error=str(err)), 400
-    rows = batch.predict_pairs(pairs, validate, predict_affinity)
+    rows = batch.predict_pairs(pairs, validate, predict_affinity, domain.assess)
     if as_csv:
         return Response(batch.to_csv(rows), mimetype="text/csv")
     return jsonify(results=rows)

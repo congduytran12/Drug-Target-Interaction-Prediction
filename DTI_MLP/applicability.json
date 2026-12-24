@@ -1,0 +1,242 @@
+{
+  "version": 1,
+  "model_sha256": "f26426370fab354d34bb64f225f4eb7b1e657d725041b4f5774416108e095431",
+  "split": "random 70/10/20, seed 1",
+  "fingerprint": {
+    "type": "Morgan, set bits",
+    "radius": 2,
+    "n_bits": 2048,
+    "similarity": "Tanimoto"
+  },
+  "thresholds": {
+    "close": 0.7,
+    "far": 0.5
+  },
+  "training": {
+    "n_pairs": 29311,
+    "n_drugs": 7312,
+    "n_proteins": 1005,
+    "drugs_without_fingerprint": 0
+  },
+  "test_rmse": 0.6519,
+  "levels": {
+    "inside": {
+      "n": 7830,
+      "share": 0.9349,
+      "n_uncensored": 3893,
+      "censored_share": 0.5028,
+      "rmse": 0.6003,
+      "rmse_uncensored": 0.7995,
+      "rmse_uncensored_ci95": [
+        0.774,
+        0.8245
+      ]
+    },
+    "edge": {
+      "n": 320,
+      "share": 0.0382,
+      "n_uncensored": 317,
+      "censored_share": 0.0094,
+      "rmse": 0.9958,
+      "rmse_uncensored": 0.9908,
+      "rmse_uncensored_ci95": [
+        0.8795,
+        1.0957
+      ]
+    },
+    "outside_drug": {
+      "n": 176,
+      "share": 0.021,
+      "n_uncensored": 175,
+      "censored_share": 0.0057,
+      "rmse": 1.3693,
+      "rmse_uncensored": 1.3726,
+      "rmse_uncensored_ci95": [
+        1.2063,
+        1.523
+      ]
+    },
+    "outside_protein": {
+      "n": 49,
+      "share": 0.0059,
+      "n_uncensored": 47,
+      "censored_share": 0.0408,
+      "rmse": 1.3633,
+      "rmse_uncensored": 1.3697,
+      "rmse_uncensored_ci95": [
+        1.1462,
+        1.585
+      ]
+    }
+  },
+  "levels_validation": {
+    "inside": {
+      "n": 3921,
+      "share": 0.9362,
+      "n_uncensored": 1949,
+      "censored_share": 0.5029,
+      "rmse": 0.5992,
+      "rmse_uncensored": 0.7957,
+      "rmse_uncensored_ci95": [
+        0.7572,
+        0.8383
+      ]
+    },
+    "edge": {
+      "n": 149,
+      "share": 0.0356,
+      "n_uncensored": 144,
+      "censored_share": 0.0336,
+      "rmse": 1.0745,
+      "rmse_uncensored": 1.0756,
+      "rmse_uncensored_ci95": [
+        0.876,
+        1.3155
+      ]
+    },
+    "outside_drug": {
+      "n": 82,
+      "share": 0.0196,
+      "n_uncensored": 81,
+      "censored_share": 0.0122,
+      "rmse": 1.6844,
+      "rmse_uncensored": 1.6937,
+      "rmse_uncensored_ci95": [
+        1.3849,
+        1.9853
+      ]
+    },
+    "outside_protein": {
+      "n": 36,
+      "share": 0.0086,
+      "n_uncensored": 36,
+      "censored_share": 0.0,
+      "rmse": 1.4093,
+      "rmse_uncensored": 1.4093,
+      "rmse_uncensored_ci95": [
+        1.1176,
+        1.6778
+      ]
+    }
+  },
+  "bins": [
+    {
+      "lo": 0.0,
+      "hi": 0.3,
+      "n": 39,
+      "n_uncensored": 38,
+      "censored_share": 0.0256,
+      "rmse": 1.4467,
+      "rmse_uncensored": 1.4632,
+      "rmse_uncensored_ci95": [
+        1.1467,
+        1.7648
+      ]
+    },
+    {
+      "lo": 0.3,
+      "hi": 0.4,
+      "n": 61,
+      "n_uncensored": 61,
+      "censored_share": 0.0,
+      "rmse": 1.2914,
+      "rmse_uncensored": 1.2914,
+      "rmse_uncensored_ci95": [
+        1.0302,
+        1.5405
+      ]
+    },
+    {
+      "lo": 0.4,
+      "hi": 0.5,
+      "n": 76,
+      "n_uncensored": 76,
+      "censored_share": 0.0,
+      "rmse": 1.389,
+      "rmse_uncensored": 1.389,
+      "rmse_uncensored_ci95": [
+        1.1357,
+        1.6151
+      ]
+    },
+    {
+      "lo": 0.5,
+      "hi": 0.6,
+      "n": 126,
+      "n_uncensored": 125,
+      "censored_share": 0.0079,
+      "rmse": 1.1351,
+      "rmse_uncensored": 1.1371,
+      "rmse_uncensored_ci95": [
+        0.9296,
+        1.3406
+      ]
+    },
+    {
+      "lo": 0.6,
+      "hi": 0.7,
+      "n": 194,
+      "n_uncensored": 192,
+      "censored_share": 0.0103,
+      "rmse": 0.8937,
+      "rmse_uncensored": 0.8827,
+      "rmse_uncensored_ci95": [
+        0.7774,
+        0.9848
+      ]
+    },
+    {
+      "lo": 0.7,
+      "hi": 0.8,
+      "n": 401,
+      "n_uncensored": 394,
+      "censored_share": 0.0175,
+      "rmse": 0.8161,
+      "rmse_uncensored": 0.8142,
+      "rmse_uncensored_ci95": [
+        0.7346,
+        0.9051
+      ]
+    },
+    {
+      "lo": 0.8,
+      "hi": 0.9,
+      "n": 416,
+      "n_uncensored": 409,
+      "censored_share": 0.0168,
+      "rmse": 0.6936,
+      "rmse_uncensored": 0.6858,
+      "rmse_uncensored_ci95": [
+        0.6083,
+        0.7671
+      ]
+    },
+    {
+      "lo": 0.9,
+      "hi": 1.0,
+      "n": 190,
+      "n_uncensored": 189,
+      "censored_share": 0.0053,
+      "rmse": 0.622,
+      "rmse_uncensored": 0.6233,
+      "rmse_uncensored_ci95": [
+        0.5281,
+        0.716
+      ]
+    },
+    {
+      "lo": 1.0,
+      "hi": 1.0,
+      "n": 6823,
+      "n_uncensored": 2901,
+      "censored_share": 0.5748,
+      "rmse": 0.5781,
+      "rmse_uncensored": 0.8222,
+      "rmse_uncensored_ci95": [
+        0.7909,
+        0.8543
+      ]
+    }
+  ],
+  "drug_in_training_share": 0.7934
+}

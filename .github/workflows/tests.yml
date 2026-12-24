@@ -10,6 +10,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      # the trained model is replaced by a stand-in in the tests, so PyTorch is not needed
-      - run: pip install flask rdkit "numpy<3" pytest
+      # the trained model is replaced by a stand-in in the tests, so PyTorch is not needed (the one test that compares
+      # with the model's own features is skipped). pandas and scikit-learn rebuild the training split for a freshness check.
+      - run: pip install flask rdkit "numpy<3" pandas scikit-learn pytest
       - run: pytest -q

@@ -14,7 +14,8 @@ probability at least `coverage` (Vovk et al.; Lei et al. 2018). The error of the
 
 so there is one half-width for every combination of calibration group and prediction band (a "Mondrian" conformal
 predictor), each measured on held-out pairs of that combination only. A combination with fewer than MIN_GROUP pairs
-takes the half-width of its group, and a group with fewer than that the half-width of all pairs.
+has no half-width of its own: lookup() takes the one of its group, and for a group with fewer than that the one of all
+pairs, and says which of them it took (the key and the number of pairs it was measured on).
 
 dti_uncertainty.py measures the half-widths on held-out pairs of networks trained with the recipe of the deployed model
 and `export` writes them to DTI_MLP/uncertainty.json. Needs only numpy, so the web app and its tests start fast.
@@ -60,28 +61,42 @@ def half_width(abs_errors, coverage=COVERAGE):
     return float(e[k - 1]) if 1 <= k <= len(e) else float("inf")
 
 
-def half_widths(groups, predicted, abs_errors, coverage=COVERAGE, min_group=MIN_GROUP, by_band=True, scales=None):
+def half_widths(groups, predicted, abs_errors, coverage=COVERAGE, min_group=MIN_GROUP, by_band=True, scales=None, pairs=None):
     """{key: (half-width, n)} with the keys None (all pairs), a group ("edge"), and with by_band a cell ("edge|high").
 
-    groups: calibration group (GROUPS) of every calibration pair; predicted: its predicted pKd; abs_errors: |error|.
-    With `scales` (one positive number per pair, for example the spread of an ensemble) the half-width is measured on
+    groups: calibration group (GROUPS) of every calibration row; predicted: its predicted pKd; abs_errors: |error|.
+    With `scales` (one positive number per row, for example the spread of an ensemble) the half-width is measured on
     |error| / scale, and the interval of a pair is predicted pKd +- half-width * its own scale.
+
+    A group or cell with fewer than `min_group` pairs gets no entry: lookup() then falls back to the wider set and reports
+    that set's key and n, so a fallback is never mistaken for a measurement of the sparse cell.
+
+    pairs: the identifier of the drug-target pair of every row. A pair that is a held-out pair of two kinds of split has
+    two rows (predicted by networks with different training sets); n counts it once, and min_group is applied to that
+    count, while the half-width is the quantile of all the rows. Without `pairs` every row is a pair.
     """
     groups = np.asarray(groups)
     bands = np.array([band(p) for p in np.asarray(predicted, dtype=float)])
     scores = np.asarray(abs_errors, dtype=float)
     if scales is not None:
         scores = scores / np.asarray(scales, dtype=float)
-    pooled = (half_width(scores, coverage), len(scores))
-    out = {None: pooled}
+    pairs = None if pairs is None else np.asarray(pairs)
+
+    def count(mask):
+        return int(len(np.unique(pairs[mask]))) if pairs is not None else int(mask.sum())
+
+    everything = np.ones(len(scores), dtype=bool)
+    out = {None: (half_width(scores, coverage), count(everything))}
     for g in sorted(set(groups.tolist())):
         in_group = groups == g
-        part = scores[in_group]
-        out[g] = (half_width(part, coverage), len(part)) if len(part) >= min_group else pooled
+        if count(in_group) < min_group:
+            continue
+        out[g] = (half_width(scores[in_group], coverage), count(in_group))
         if by_band:
             for b in BANDS:
-                sub = scores[in_group & (bands == b)]
-                out["%s|%s" % (g, b)] = (half_width(sub, coverage), len(sub)) if len(sub) >= min_group else out[g]
+                in_cell = in_group & (bands == b)
+                if count(in_cell) >= min_group:
+                    out["%s|%s" % (g, b)] = (half_width(scores[in_cell], coverage), count(in_cell))
     return out
 
 
@@ -99,17 +114,49 @@ def interval(pkd, widths, group, scale=None):
     return pkd - h, pkd + h
 
 
-def load(folder):
+def check_usable(info, where=FILE):
+    """ValueError unless `info` (the json) can be served by the app: measured around the single network the app serves,
+    with an entry for all pairs and finite positive half-widths (an infinite one is what a calibration set that is too
+    small gives, and the Kd bounds of the page cannot be computed from it)."""
+    if info.get("base", "single") != "single":
+        raise ValueError("%s was measured around %r, but the app serves one network: its intervals would not have the "
+                         "measured coverage. Run `python dti_uncertainty.py export` again." % (where, info.get("base")))
+    widths = info.get("half_widths") or {}
+    if "all" not in widths:
+        raise ValueError("%s has no half-width for all pairs" % where)
+    for key, v in widths.items():
+        h = float(v["half_width"])
+        if not (np.isfinite(h) and h > 0):
+            raise ValueError("%s has the half-width %r for %r, which is not a finite positive number" % (where, v["half_width"], key))
+
+
+def load(folder, model_sha256=None):
     """The measured half-widths of the model in `folder` (DTI_MLP/uncertainty.json), or None when the file is not there.
 
-    ValueError if it was measured for another model than the one in the folder (applicability.check_same_model)."""
+    ValueError if it was measured for another model than the one in the folder (applicability.check_same_model), or is
+    not usable (check_usable). model_sha256: the SHA-256 of the weights the caller has loaded (Predictor.sha256); it is
+    compared with the file's instead of the model file on disk, which may have been replaced since."""
     path = os.path.join(folder, FILE)
     if not os.path.exists(path):
         return None
     with open(path, encoding="utf-8") as f:
         info = json.load(f)
-    applicability.check_same_model(folder, info)
+    applicability.check_same_model(folder, info, model_sha256)
+    check_usable(info, path)
     return info
+
+
+def write_atomically(path, write, mode="wb", encoding=None):
+    """write(file) into a temporary file next to `path`, then move it over `path`: an interrupted write (or a reader that
+    comes in the middle of it) never sees half a file, and the previous file stays where it was."""
+    temporary = "%s.%d.tmp" % (path, os.getpid())
+    try:
+        with open(temporary, mode, encoding=encoding) as f:
+            write(f)
+        os.replace(temporary, path)
+    finally:
+        if os.path.exists(temporary):
+            os.remove(temporary)
 
 
 def widths_of(info):

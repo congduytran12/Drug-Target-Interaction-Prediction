@@ -9,7 +9,9 @@ train      For every split kind (random, cold_drug, cold_target) and split seed,
            of train_mlp.py (same features, loss, optimiser, early stopping) on the training part, and saves their
            predictions on the held-out part, together with the applicability group of every held-out pair, measured
            against the training part of that split (applicability.py). Member 0 of the random split with seed 1 repeats
-           the training of the deployed model. Resumable: a finished member is never trained again.
+           the training of the deployed model. Resumable: a finished member is never trained again. Every file records the
+           data, recipe, network and split it was made with and the ids of its pairs, and more networks are added to it
+           only when all of that is the same (the data or the recipe changed: use another --out folder).
 analyze    Reads those predictions and reports (1) what the ensemble gains over one network, (2) whether the spread of the
            members says anything about the error, (3) the coverage and width of 80% intervals from four conformal
            recipes, measured on pairs that were not used to calibrate them, on the random split alone and on all splits
@@ -17,18 +19,21 @@ analyze    Reads those predictions and reports (1) what the ensemble gains over 
            calibration on the pairs of the random split alone (what the deployed model's own test pairs give) carries over
            to the cold splits.
 export     Takes the half-widths of the recipe the app implements (one per calibration group and prediction band, the
-           "cell" recipe; --base single|ensemble says which prediction the interval is built around) from all pooled
-           held-out pairs, checks them on the other half of those pairs and on the other kinds of split, and writes
-           DTI_MLP/uncertainty.json, tied to the served model by the sha256 of its weights. The networks of the
-           experiment are retrained with the recipe of train_mlp.py, not the served weights themselves: the file says so.
-           With --check-deployed (needs torch and BindingDB.csv) it also measures the coverage on the test pairs of the
-           served network itself.
+           "cell" recipe, built around the prediction of one network, which is what the app serves) from all pooled
+           held-out pairs, checks them on the other half of those pairs (halved by drug-target pair) and on the other kinds
+           of split, and writes DTI_MLP/uncertainty.json, tied to the served model by the sha256 of its weights. It stops
+           when a run is unfinished, a kind of split is missing, or the files were made with different data or recipes.
+           The networks of the experiment are retrained with the recipe of train_mlp.py, not the served weights themselves:
+           the file says so. With --check-deployed (needs torch and BindingDB.csv) it also measures the coverage on the
+           test pairs of the served network itself.
 """
 import argparse
 import glob
+import hashlib
 import json
 import os
 import re
+import sys
 import time
 import warnings
 
@@ -42,7 +47,9 @@ from build_applicability import CENSOR, CLOSE, FAR, annotate, load_pairs, traini
 warnings.filterwarnings("ignore")
 SPLITS = ("random", "cold_drug", "cold_target")
 GROUPS = applicability.GROUPS
-BASES = ("single", "ensemble")    # the prediction the interval is built around: member 0 alone, or the mean of the members
+BASES = ("single", "ensemble")    # the prediction an interval is built around: member 0 alone, or the mean of the members
+                                  # (analyze compares them; the app serves one network, so only "single" is exported)
+RECIPE = {"lr": 5e-4, "weight_decay": 1e-2, "batch": 512, "patience": 8, "min_delta": 1e-4}   # the loop of train_mlp.py
 EVAL_REPEATS = 40                 # random calibration / evaluation halvings per seed
 MIN_ROWS = 200                    # a group with fewer pairs than this in one seed is not reported separately
 
@@ -98,14 +105,14 @@ def train_member(Xtr, ytr, Xva, yva, ymu, seed, epochs):
     from dti_mlp import build_net
     torch.manual_seed(seed)
     net = build_net()
-    opt = torch.optim.AdamW(net.parameters(), lr=5e-4, weight_decay=1e-2)
+    opt = torch.optim.AdamW(net.parameters(), lr=RECIPE["lr"], weight_decay=RECIPE["weight_decay"])
     xt, yt, xv = torch.tensor(Xtr), torch.tensor(ytr.astype(np.float32)), torch.tensor(Xva)
     best, best_state, bad = 1e9, None, 0
     for epoch in range(epochs):
         net.train()
         perm = torch.randperm(len(xt))
-        for k in range(0, len(xt), 512):
-            b = perm[k:k + 512]
+        for k in range(0, len(xt), RECIPE["batch"]):
+            b = perm[k:k + RECIPE["batch"]]
             loss = ((net(xt[b]).squeeze(1) + ymu - yt[b]) ** 2).mean()
             opt.zero_grad()
             loss.backward()
@@ -113,12 +120,12 @@ def train_member(Xtr, ytr, Xva, yva, ymu, seed, epochs):
         net.eval()
         with torch.no_grad():
             v = float(np.sqrt(np.mean((net(xv).squeeze(1).numpy() + ymu - yva) ** 2)))
-        if v < best - 1e-4:
+        if v < best - RECIPE["min_delta"]:
             best, bad = v, 0
             best_state = {k: x.clone() for k, x in net.state_dict().items()}
         else:
             bad += 1
-            if bad >= 8:
+            if bad >= RECIPE["patience"]:
                 break
     if best_state is None:
         raise SystemExit("validation error was never finite")
@@ -142,8 +149,9 @@ def save_member(out, kind, seed, member, net, mu, sd, ymu):
     """The network in the format of DTI_MLP/model.pt (dti_mlp.Predictor reads it), under out/models/ (not committed)."""
     import torch
     os.makedirs(os.path.join(out, "models"), exist_ok=True)
-    torch.save({"state_dict": net.state_dict(), "mu": torch.tensor(mu), "sd": torch.tensor(sd), "ymu": ymu},
-               os.path.join(out, "models", "%s_%d_m%d.pt" % (kind, seed, member)))
+    checkpoint = {"state_dict": net.state_dict(), "mu": torch.tensor(mu), "sd": torch.tensor(sd), "ymu": ymu}
+    uncertainty.write_atomically(os.path.join(out, "models", "%s_%d_m%d.pt" % (kind, seed, member)),
+                                 lambda f: torch.save(checkpoint, f))
 
 
 def group_labels(train, test):
@@ -155,6 +163,29 @@ def group_labels(train, test):
     return table.group.to_numpy(str), table.sim.to_numpy(float), table.known.to_numpy(bool)
 
 
+def setup_digest(df, epochs, features, network):
+    """Hash of what, besides the split and the seed, the predictions of a network depend on: the pairs and their labels in
+    their order, the recipe and the number of epochs, the layers of the network, and the features of some drugs and proteins
+    (so that a change of the featurisation shows even when the code looks the same)."""
+    h = hashlib.sha256()
+    for column in (df.Drug.tolist(), df.Target.tolist()):
+        h.update("\n".join(column).encode("utf-8"))
+        h.update(b"\0")
+    h.update(df.pKd.to_numpy(float).tobytes())
+    h.update(json.dumps({"recipe": RECIPE, "epochs": epochs, "network": network}, sort_keys=True).encode("utf-8"))
+    h.update(np.ascontiguousarray(features.drug[:20]).tobytes() + np.ascontiguousarray(features.target[:20]).tobytes())
+    return h.hexdigest()
+
+
+def split_digest(train, val, test):
+    """Hash of the rows of the three parts of a split."""
+    h = hashlib.sha256()
+    for part in (train, val, test):
+        h.update(part.index.to_numpy(np.int64).tobytes())
+        h.update(b"\0")
+    return h.hexdigest()
+
+
 def train_command(args):
     df = get_pairs(args.data, args.smoke)
     out = args.out + ("_smoke" if args.smoke else "")
@@ -162,17 +193,26 @@ def train_command(args):
     print("%d pairs | %d drugs | %d proteins | censored at pKd 5: %.1f%%" % (
         len(df), df.Drug.nunique(), df.Target.nunique(), 100 * df.cens.mean()), flush=True)
     import torch
+
+    from dti_mlp import build_net
     torch.set_num_threads(max(1, os.cpu_count() or 1))
     features = Features(df)
     members, epochs = (2 if args.smoke else args.members), (3 if args.smoke else args.epochs)
+    setup = setup_digest(df, epochs, features, repr(build_net()))
     for seed in [int(s) for s in args.seeds.split(",")]:
         for kind in args.splits.split(","):
             path = os.path.join(out, "preds_%s_%d.npz" % (kind, seed))
+            train, val, test = make_split(df, kind, seed)
+            split = split_digest(train, val, test)
             saved = dict(np.load(path)) if os.path.exists(path) else None
+            if saved is not None and (str(saved.get("setup")), str(saved.get("split"))) != (setup, split):
+                raise SystemExit("%s was made with other data, another split, another recipe, network or number of epochs, or "
+                                 "by a version of this script that did not record them, so no network is added to it and "
+                                 "none is skipped because of it. Nothing was changed: use another --out folder, or delete "
+                                 "the file, to train again." % path)
             done = 0 if saved is None else len(saved["te_pred"])
             if done >= members:
                 continue
-            train, val, test = make_split(df, kind, seed)
             Xtr, Xva, Xte = features.matrix(train), features.matrix(val), features.matrix(test)
             mu, sd = Xtr.mean(0), Xtr.std(0) + 1e-6
             Xtr, Xva, Xte = (np.clip((x - mu) / sd, -5, 5).astype(np.float32) for x in (Xtr, Xva, Xte))
@@ -181,7 +221,9 @@ def train_command(args):
                 group, sim, known = group_labels(train, test)
                 saved = {"te_y": test.pKd.to_numpy(float), "te_cens": test.cens.to_numpy(), "te_group": group,
                          "te_sim": sim, "te_known": known, "te_pred": np.zeros((0, len(test))),
-                         "val_rmse": np.zeros(0), "epochs": np.zeros(0, int), "seconds": np.zeros(0)}
+                         "val_rmse": np.zeros(0), "epochs": np.zeros(0, int), "seconds": np.zeros(0),
+                         "te_row": test.index.to_numpy(np.int64), "setup": np.array(setup), "split": np.array(split)}
+            saved["members_wanted"] = np.array(members)
             for m in range(done, members):
                 started = time.time()
                 net, ran, best = train_member(Xtr, train.pKd.to_numpy(float), Xva, val.pKd.to_numpy(float), ymu,
@@ -192,7 +234,7 @@ def train_command(args):
                 saved["val_rmse"] = np.append(saved["val_rmse"], best)
                 saved["epochs"] = np.append(saved["epochs"], ran)
                 saved["seconds"] = np.append(saved["seconds"], time.time() - started)
-                np.savez_compressed(path, **saved)
+                uncertainty.write_atomically(path, lambda f: np.savez_compressed(f, **saved))   # not a name: savez would add ".npz"
                 rmse = float(np.sqrt(np.mean((pred - saved["te_y"]) ** 2)))
                 print("%-10s seed %d member %d: %2d epochs, %4.0fs, test RMSE %.3f (%d pairs)" % (
                     kind, seed, m, ran, time.time() - started, rmse, len(test)), flush=True)
@@ -201,24 +243,62 @@ def train_command(args):
 # ---------------------------------------------------------------------------------------------------- analysis
 
 
-def load_tables(out):
-    """One row per held-out pair of every saved run: the member predictions are summarised as single / ensemble / sigma."""
-    frames = []
+def load_tables(out, data=None, strict=False):
+    """(table, setup): one row per held-out pair of every saved run, the member predictions summarised as single / ensemble /
+    sigma, and `pair` the id of the drug-target pair (a pair that is a held-out pair of two kinds of split has two rows).
+    `setup` is the hash of the data and recipe the runs were made with (setup_digest), or None for older files.
+
+    Runs made by `train` of this version carry their pair ids, the setup and split they were made with and the number of
+    members they were started for. Older files carry none of that: their pair ids are rebuilt from `data`, whose labels must
+    equal the labels of the held-out pairs (a check of the data and the split, not of the recipe), and a note is printed.
+    Files made with different setups, or old files together with new ones, are refused; with strict (export) so are a run
+    with fewer members than it was started for and a seed that lacks one of the kinds of split."""
+    frames, setups, old, unfinished, df = [], set(), [], [], None
     for path in sorted(glob.glob(os.path.join(out, "preds_*.npz"))):
-        kind, seed = re.match(r"preds_(.+)_(\d+)\.npz", os.path.basename(path)).groups()
+        name = os.path.basename(path)
+        kind, seed = re.match(r"preds_(.+)_(\d+)\.npz", name).groups()
         z = np.load(path)
         pred = z["te_pred"]
         if len(pred) == 0:
             continue
+        if "setup" in z.files:
+            setups.add(str(z["setup"]))
+            rows = z["te_row"]
+        else:
+            old.append(name)
+            if data is None or not os.path.exists(data):
+                raise SystemExit("%s has no pair ids (an older version made it): give --data BindingDB.csv, so that they can be "
+                                 "rebuilt from the split" % name)
+            df = get_pairs(data) if df is None else df
+            rows = make_split(df, kind, int(seed))[2].index.to_numpy(np.int64)
+            if len(rows) != len(z["te_y"]) or not np.array_equal(df.pKd.to_numpy(float)[rows], z["te_y"]):
+                raise SystemExit("%s does not hold the held-out pairs of the %s split with seed %s of %s: other data, or "
+                                 "another split" % (name, kind, seed, data))
+        wanted = int(z["members_wanted"]) if "members_wanted" in z.files else len(pred)
+        if len(pred) < wanted:
+            unfinished.append("%s has %d of the %d networks it was started for" % (name, len(pred), wanted))
         frames.append(pd.DataFrame({
-            "kind": kind, "seed": int(seed), "group": z["te_group"], "y": z["te_y"], "cens": z["te_cens"],
+            "kind": kind, "seed": int(seed), "pair": rows, "group": z["te_group"], "y": z["te_y"], "cens": z["te_cens"],
             "sim": z["te_sim"], "known": z["te_known"], "single": pred[0], "ensemble": pred.mean(0),
             "sigma": pred.std(0, ddof=1) if len(pred) > 1 else np.nan, "members": len(pred)}))
     if not frames:
         raise SystemExit("no predictions in %s: run `python dti_uncertainty.py train` first" % out)
+    if len(setups) > 1 or (setups and old):
+        raise SystemExit("the files in %s were not made with the same data and recipe (%d different records, %d files without "
+                         "one): train again into an empty folder" % (out, len(setups), len(old)))
     T = pd.concat(frames, ignore_index=True)
     T["cal"] = [uncertainty.calibration_group(g, s) for g, s in zip(T.group, T.sim)]
-    return T, out
+    if old:
+        print("note: %s were made before the runs recorded their data and recipe; only their labels were checked against %s"
+              % (", ".join(old), data), file=sys.stderr)
+    if strict:
+        for seed, part in T.groupby("seed"):
+            if set(part.kind) != set(SPLITS):
+                unfinished.append("seed %d has no predictions for %s" % (seed, ", ".join(sorted(set(SPLITS) - set(part.kind)))))
+        if unfinished:
+            raise SystemExit("the results in %s are not complete (%s): run `python dti_uncertainty.py train` again to finish "
+                             "them" % (out, "; ".join(unfinished)))
+    return T, (setups.pop() if setups else None)
 
 
 def rmse(e):
@@ -275,12 +355,13 @@ def half_of_rows(cal, test, method, base, coverage=uncertainty.COVERAGE, floor=0
     pred_cal, pred_test = cal[base].to_numpy(), test[base].to_numpy()
     if method == "global":
         return np.full(len(test), uncertainty.half_width(err, coverage))
+    pairs = cal.pair.to_numpy()
     if method in ("group", "cell"):
-        widths = uncertainty.half_widths(cal.cal.to_numpy(), pred_cal, err, coverage, by_band=method == "cell")
+        widths = uncertainty.half_widths(cal.cal.to_numpy(), pred_cal, err, coverage, by_band=method == "cell", pairs=pairs)
         return np.array([uncertainty.lookup(widths, g, p)[0] for g, p in zip(test.cal, pred_test)])
     beta = floor * float(np.nanmedian(cal.sigma))
     widths = uncertainty.half_widths(cal.cal.to_numpy(), pred_cal, err, coverage, by_band=False,
-                                     scales=cal.sigma.to_numpy() + beta)
+                                     scales=cal.sigma.to_numpy() + beta, pairs=pairs)
     return np.array([uncertainty.lookup(widths, g, p)[0] for g, p in zip(test.cal, pred_test)]) * (test.sigma.to_numpy() + beta)
 
 
@@ -309,6 +390,15 @@ def recipes(base):
     return [m for m in METHODS if not (m == "scaled" and base == "single")]
 
 
+def halves(pool, rng):
+    """(calibration, test): two random halves of `pool` in which a drug-target pair is on one side only. A pair that is a
+    held-out pair of two kinds of split has two rows with the same recorded label; halving the rows would put one of them
+    in the half that calibrates the interval and the other in the half it is measured on."""
+    ids, inverse = np.unique(pool.pair.to_numpy(), return_inverse=True)
+    in_calibration = np.isin(inverse, rng.permutation(len(ids))[: len(ids) // 2])
+    return pool[in_calibration], pool[~in_calibration]
+
+
 def coverage_report(T, repeats=EVAL_REPEATS, coverage=uncertainty.COVERAGE):
     """Calibrate on one random half of the pooled held-out pairs of a seed and measure on the other half, repeatedly."""
     rng = np.random.default_rng(0)
@@ -318,8 +408,7 @@ def coverage_report(T, repeats=EVAL_REPEATS, coverage=uncertainty.COVERAGE):
         if len(pool) < 2 * MIN_ROWS:
             continue
         for rep in range(repeats):
-            perm = rng.permutation(len(pool))
-            cal, test = pool.iloc[perm[: len(pool) // 2]], pool.iloc[perm[len(pool) // 2:]]
+            cal, test = halves(pool, rng)
             for base in BASES:
                 for method in recipes(base):
                     for name, m in measure(test, half_of_rows(cal, test, method, base, coverage), base).items():
@@ -340,6 +429,7 @@ def transfer_report(T, cal_kinds=None, coverage=uncertainty.COVERAGE):
                 continue
             cal = pool[pool.kind != kind] if cal_kinds is None else pool[pool.kind.isin(cal_kinds)]
             test = pool[pool.kind == kind]
+            cal = cal[~cal.pair.isin(test.pair)]      # a pair of the test kind has the same recorded label in its other rows
             if cal.empty or test.empty:
                 continue
             for base in BASES:
@@ -350,9 +440,9 @@ def transfer_report(T, cal_kinds=None, coverage=uncertainty.COVERAGE):
 
 
 def final_half_widths(T, base, coverage=uncertainty.COVERAGE):
-    """The half-widths to serve: measured on all held-out pairs of all runs."""
+    """The half-widths to serve: measured on all held-out rows of all runs; n counts every pair once."""
     err = (T[base] - T.y).abs().to_numpy()
-    return uncertainty.half_widths(T.cal.to_numpy(), T[base].to_numpy(), err, coverage)
+    return uncertainty.half_widths(T.cal.to_numpy(), T[base].to_numpy(), err, coverage, pairs=T.pair.to_numpy())
 
 
 def show(table, value, index, title):
@@ -362,9 +452,11 @@ def show(table, value, index, title):
 
 def analyze_command(args):
     out = args.out + ("_smoke" if args.smoke else "")
-    T, _ = load_tables(out)
+    T, _ = load_tables(out, args.data)
     pd.set_option("display.width", 250, "display.max_columns", 30, "display.float_format", lambda v: "%.3f" % v)
     print("Runs:", T.groupby(["kind", "seed"]).size().to_string(), sep="\n")
+    print("\n%d rows are held-out predictions of %d distinct drug-target pairs (a pair that is a test pair of two kinds of "
+          "split is predicted twice, by networks with different training sets)." % (len(T), T.pair.nunique()))
     print("\nCalibration groups of the held-out pairs (all runs):")
     print(pd.crosstab(T.kind, T.cal).reindex(columns=list(uncertainty.GROUPS), fill_value=0).to_string())
     print("\nShare of recorded labels at the pKd 5 cutoff, and of the predictions below 5.5, by kind:")
@@ -398,10 +490,12 @@ def analyze_command(args):
         for kind, part in r.groupby("kind"):
             print("\n5. Calibrated on the pairs of the random split only, measured on %s" % kind)
             show(part, "coverage", ["base", "method"], "coverage:")
-    print("\nHalf-widths measured on all held-out pairs (method cell):")
+    print("\nHalf-widths measured on all held-out rows (method cell; n counts every pair once):")
     for base in BASES:
-        widths = final_half_widths(T.dropna(subset=["sigma"]) if base == "ensemble" else T, base)
-        print(base, {("all" if g is None else g): (round(w, 3), n) for g, (w, n) in widths.items()})
+        pool = T.dropna(subset=["sigma"]) if base == "ensemble" else T
+        if len(pool):
+            widths = final_half_widths(pool, base)
+            print(base, {("all" if g is None else g): (round(w, 3), n) for g, (w, n) in widths.items()})
     c.to_csv(os.path.join(out, "coverage_halves.csv"), index=False)
     k.to_csv(os.path.join(out, "coverage_transfer.csv"), index=False)
     r.to_csv(os.path.join(out, "coverage_from_random.csv"), index=False)
@@ -439,12 +533,11 @@ def deployed_check(model_dir, data, widths):
 
 def export_command(args):
     """Write DTI_MLP/uncertainty.json: the half-widths of the chosen recipe, with the coverage measured on pairs that
-    were not used to calibrate it."""
+    were not used to calibrate it. They are built around the prediction of one network, which is what the app serves."""
     import applicability
-    T, _ = load_tables(args.out)
-    base, method = args.base, "cell"
-    pool = T.dropna(subset=["sigma"]) if base == "ensemble" else T
-    widths = final_half_widths(pool, base)
+    T, setup = load_tables(args.out, args.data, strict=True)
+    base, method = "single", "cell"
+    widths = final_half_widths(T, base)
     c = coverage_report(T)
     c = c[(c.base == base) & (c.method == method)] if len(c) else c
     k = transfer_report(T)
@@ -457,10 +550,15 @@ def export_command(args):
                    % (uncertainty.BAND_CUT, round(100 * uncertainty.COVERAGE))),
         "band_cut": uncertainty.BAND_CUT, "min_pairs": uncertainty.MIN_GROUP, "base": base,
         "calibration": {"runs": {"%s_%d" % (kind, seed): int(n) for (kind, seed), n in T.groupby(["kind", "seed"]).size().items()},
-                        "pairs": int(len(pool)), "label": "recorded pKd; 47% of the labels are the cutoff pKd 5 (Kd above 10 uM)",
-                        "note": "measured on networks trained with the recipe of train_mlp.py: on the same random split as the "
-                                "deployed network (other initialisations) and on a cold-drug and a cold-protein split, "
-                                "not on the deployed weights themselves (see coverage_measured_on_deployed_model)"},
+                        "predictions": int(len(T)), "pairs": int(T.pair.nunique()), "setup_sha256": setup,
+                        "label": "recorded pKd; 47% of the labels are the cutoff pKd 5 (Kd above 10 uM)",
+                        "note": "the half-widths are quantiles of the errors of all held-out predictions ('runs' and "
+                                "'predictions' count them); a drug-target pair that is a held-out pair of two kinds of split "
+                                "is predicted twice, by networks with different training sets, so 'pairs' and every n of "
+                                "'half_widths' count each pair once. Measured on networks trained with the recipe of "
+                                "train_mlp.py: on the same random split as the deployed network (other initialisations) "
+                                "and on a cold-drug and a cold-protein split, not on the deployed weights themselves (see "
+                                "coverage_measured_on_deployed_model)"},
         "half_widths": uncertainty.widths_to_json(widths),
     }
     if len(c):
@@ -472,10 +570,16 @@ def export_command(args):
     if args.check_deployed:
         info["coverage_measured_on_deployed_model"] = deployed_check(args.model, args.data, widths)
         print("deployed network on its own test pairs:", json.dumps(info["coverage_measured_on_deployed_model"]))
+    try:
+        uncertainty.check_usable(info, "the half-widths measured here")    # for example: too few pairs for an 80% quantile
+    except ValueError as err:
+        raise SystemExit("nothing was written: %s" % err)
     path = os.path.join(args.model, uncertainty.FILE)
-    with open(path, "w", encoding="utf-8") as f:
+
+    def dump(f):
         json.dump(info, f, indent=2)
         f.write("\n")
+    uncertainty.write_atomically(path, dump, "w", "utf-8")
     print("wrote", path)
     for key, (h, n) in widths.items():
         print("  %-22s half-width %.3f  (n=%d)" % ("all" if key is None else key, h, n))
@@ -494,14 +598,14 @@ def main():
     t.add_argument("--smoke", action="store_true")
     a = sub.add_parser("analyze", help="tables from the saved predictions")
     a.add_argument("--out", default="results_uncertainty")
+    a.add_argument("--data", default="BindingDB.csv", help="read only for predictions made before the pair ids were saved")
     a.add_argument("--smoke", action="store_true")
     x = sub.add_parser("export", help="write DTI_MLP/uncertainty.json from the saved predictions")
     x.add_argument("--out", default="results_uncertainty")
     x.add_argument("--model", default="DTI_MLP")
-    x.add_argument("--base", choices=BASES, default="single", help="the prediction the interval is built around")
     x.add_argument("--check-deployed", action="store_true",
                    help="also measure the coverage on the test pairs of the deployed network itself (needs torch and the data)")
-    x.add_argument("--data", default="BindingDB.csv")
+    x.add_argument("--data", default="BindingDB.csv", help="for predictions made before the pair ids were saved, and for --check-deployed")
     args = ap.parse_args()
     {"train": train_command, "analyze": analyze_command, "export": export_command}[args.command](args)
 

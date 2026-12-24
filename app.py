@@ -17,8 +17,10 @@ app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 3 * 1024 * 1024  # 200 pairs of the longest allowed drug and protein fit easily
 MODEL_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "DTI_MLP")
 dti_model = Predictor(os.path.join(MODEL_DIR, "model.pt"))
-domain = Domain.load(MODEL_DIR)   # training drugs and proteins; labels each prediction inside / edge / outside (applicability.py)
-spread = uncertainty.load(MODEL_DIR)   # measured half-widths of the 80% interval (uncertainty.py); None when the file is not there
+# Both files are checked against the weights loaded above, not against the model file on disk at the moment they are read:
+# a deployment that replaces the model and these files while the app starts must not give this network another one's labels.
+domain = Domain.load(MODEL_DIR, dti_model.sha256)   # training drugs and proteins; labels each prediction inside / edge / outside (applicability.py)
+spread = uncertainty.load(MODEL_DIR, dti_model.sha256)   # measured half-widths of the 80% interval (uncertainty.py); None when the file is not there
 spread_widths = uncertainty.widths_of(spread) if spread else None
 
 # Carbonic anhydrase II, a protein the model was trained on, with three drugs that get three different labels.
@@ -78,8 +80,9 @@ def interval_of(pkd, assessment):
 
 
 def interval_ends(pkd, assessment):
+    """(low, high, number of held-out pairs behind it) for the batch columns, or None."""
     found = interval_of(pkd, assessment)
-    return (found["pKd_low"], found["pKd_high"]) if found else None
+    return (found["pKd_low"], found["pKd_high"], found["n_calibration"]) if found else None
 
 
 def measured_share(name):

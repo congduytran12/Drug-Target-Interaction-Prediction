@@ -64,17 +64,24 @@ def model_sha256(folder):
     return digest.hexdigest()
 
 
-def check_same_model(folder, info):
-    """Raise ValueError if `info` (applicability.json) was built for a different model than the one in `folder`.
+def check_same_model(folder, info, actual=None):
+    """Raise ValueError if `info` (applicability.json, uncertainty.json) was built for a different model than the one in `folder`.
 
     The labels of a retrained model would otherwise be given by the training data and the measured errors of the
-    model it replaced. Nothing can be compared, and nothing is checked, when the folder holds no model or the info
-    has no hash (the small folders of the tests).
+    model it replaced. Nothing can be compared, and nothing is checked, when the info has no hash, or the folder holds
+    no model and `actual` is not given (the small folders of the tests).
+
+    actual: the SHA-256 of the weights the caller has already loaded (dti_mlp.Predictor.sha256). A server that loads the
+    weights first and the info later would otherwise compare the info with whatever model file is on disk by then, which a
+    deployment may have replaced in between: the weights in memory would be served with the info of another model.
     """
     expected = info.get("model_sha256")
-    if not expected or not model_files(folder):
+    if not expected:
         return
-    actual = model_sha256(folder)
+    if actual is None:
+        if not model_files(folder):
+            return
+        actual = model_sha256(folder)
     if actual != expected:
         raise ValueError("The applicability data in %s was built for another model (model_sha256 %s..., but the model "
                          "there is %s...). Run `python build_applicability.py` again after every retraining."
@@ -138,9 +145,10 @@ class Domain:
         self._bit_start = np.searchsorted(indices[order], np.arange(FP_SIZE + 1))
 
     @classmethod
-    def load(cls, folder):
+    def load(cls, folder, model_sha256=None):
         """Read applicability.npz and .json from `folder`. ValueError if they are not from one build, or were built
-        for another model than the model.pt (or its parts) in the same folder."""
+        for another model than the model.pt (or its parts) in the same folder, or than the weights whose SHA-256 is
+        `model_sha256` (the ones the caller has loaded; see check_same_model)."""
         with np.load(os.path.join(folder, "applicability.npz")) as z:
             indptr, indices = z["indptr"], z["indices"]
             smiles = z["smiles"].tobytes().decode("utf-8").split("\n")
@@ -152,7 +160,7 @@ class Domain:
             raise ValueError("applicability.npz has %d drugs and %d proteins but applicability.json describes %s and %s: "
                              "the two files are from different builds. Run `python build_applicability.py` again."
                              % (len(smiles), len(protein_keys), training.get("n_drugs"), training.get("n_proteins")))
-        check_same_model(folder, info)
+        check_same_model(folder, info, model_sha256)
         return cls(indptr, indices, smiles, protein_keys, info)
 
     def similarity(self, bits):

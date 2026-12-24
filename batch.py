@@ -5,8 +5,8 @@ so the logic is tested without it (tests/test_batch.py).
 
 Passing assess (applicability.Domain.assess) adds four columns that say whether each pair is inside the region
 the model was trained on and how large the model's error was on held-out pairs like it. Passing interval as well
-adds the two ends of the 80% interval of the predicted pKd (uncertainty.py). Without them the output keeps the
-original five columns.
+adds the two ends of the 80% interval of the predicted pKd and the number of held-out pairs it was measured on
+(uncertainty.py). Without them the output keeps the original five columns.
 """
 import csv
 import io
@@ -18,12 +18,12 @@ DRUG_NAMES = ("drug", "smiles")
 TARGET_NAMES = ("target", "protein", "sequence")
 FIELDS = ("drug", "target", "pKd", "Kd_nM", "error")
 DOMAIN_FIELDS = ("domain", "drug_similarity", "protein_in_training", "typical_error_pKd")
-INTERVAL_FIELDS = ("pKd_low", "pKd_high")
+INTERVAL_FIELDS = ("pKd_low", "pKd_high", "n_calibration")
 
 
 def fields(with_domain, with_interval=False):
     """Column names of the result: the original five, plus the domain columns when the pairs were assessed, plus the
-    two ends of the interval when it was given."""
+    two ends of the interval and the number of pairs it rests on when it was given."""
     return FIELDS + (DOMAIN_FIELDS if with_domain else ()) + (INTERVAL_FIELDS if with_interval else ())
 
 
@@ -51,9 +51,9 @@ def predict_pairs(pairs, validate, predict, assess=None, interval=None):
     """One row per pair. validate(drug, target) -> (molecule, sequence, error); predict(molecule, sequence) -> pKd.
 
     assess(molecule, sequence) -> dict with the DOMAIN_FIELDS is optional (applicability.Domain.assess).
-    interval(pkd, assessment) -> (low, high) pKd, or None, is optional and needs assess (the interval depends on the
-    applicability group). A pair that fails validation gets an error message and no prediction; the other pairs are
-    not affected.
+    interval(pkd, assessment) -> (low, high) pKd, or (low, high, n_calibration) with the number of held-out pairs the
+    interval was measured on, or None, is optional and needs assess (the interval depends on the applicability group).
+    A pair that fails validation gets an error message and no prediction; the other pairs are not affected.
     """
     interval = interval if assess else None
     rows = []
@@ -75,6 +75,8 @@ def predict_pairs(pairs, validate, predict, assess=None, interval=None):
                     ends = interval(pkd, found)
                     if ends:
                         row["pKd_low"], row["pKd_high"] = round(ends[0], 3), round(ends[1], 3)
+                        if len(ends) > 2:
+                            row["n_calibration"] = int(ends[2])
         rows.append(row)
     return rows
 

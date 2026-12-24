@@ -1,0 +1,311 @@
+{
+  "version": 1,
+  "coverage": 0.8,
+  "model_sha256": "f26426370fab354d34bb64f225f4eb7b1e657d725041b4f5774416108e095431",
+  "method": "split conformal prediction, one half-width per calibration group (the applicability group, with inside split into drugs with a training drug's fingerprint and similar ones) and prediction band (below / at or above pKd 5.5): the 80% quantile of |recorded pKd - predicted pKd| on held-out pairs",
+  "band_cut": 5.5,
+  "min_pairs": 30,
+  "base": "single",
+  "calibration": {
+    "runs": {
+      "cold_drug_1": 8978,
+      "cold_target_1": 7764,
+      "random_1": 8375
+    },
+    "pairs": 25117,
+    "label": "recorded pKd; 47% of the labels are the cutoff pKd 5 (Kd above 10 uM)",
+    "note": "measured on networks trained with the recipe of train_mlp.py: on the same random split as the deployed network (other initialisations) and on a cold-drug and a cold-protein split, not on the deployed weights themselves (see coverage_measured_on_deployed_model)"
+  },
+  "half_widths": {
+    "all": {
+      "half_width": 1.1771,
+      "n": 25117
+    },
+    "edge": {
+      "half_width": 1.428,
+      "n": 1593
+    },
+    "edge|low": {
+      "half_width": 0.8641,
+      "n": 624
+    },
+    "edge|high": {
+      "half_width": 1.605,
+      "n": 969
+    },
+    "inside_identical": {
+      "half_width": 0.6588,
+      "n": 7454
+    },
+    "inside_identical|low": {
+      "half_width": 0.2579,
+      "n": 4617
+    },
+    "inside_identical|high": {
+      "half_width": 1.1093,
+      "n": 2837
+    },
+    "inside_similar": {
+      "half_width": 1.3112,
+      "n": 3640
+    },
+    "inside_similar|low": {
+      "half_width": 0.886,
+      "n": 1114
+    },
+    "inside_similar|high": {
+      "half_width": 1.5706,
+      "n": 2526
+    },
+    "outside_drug": {
+      "half_width": 1.2997,
+      "n": 4568
+    },
+    "outside_drug|low": {
+      "half_width": 0.448,
+      "n": 1659
+    },
+    "outside_drug|high": {
+      "half_width": 1.5,
+      "n": 2909
+    },
+    "outside_protein": {
+      "half_width": 1.4071,
+      "n": 7862
+    },
+    "outside_protein|low": {
+      "half_width": 0.6509,
+      "n": 4301
+    },
+    "outside_protein|high": {
+      "half_width": 1.778,
+      "n": 3561
+    }
+  },
+  "coverage_measured_on_other_half": {
+    "all": {
+      "coverage": 0.8,
+      "n": 12559
+    },
+    "band high": {
+      "coverage": 0.8002,
+      "n": 6403
+    },
+    "band low": {
+      "coverage": 0.7998,
+      "n": 6156
+    },
+    "censored": {
+      "coverage": 0.897,
+      "n": 5862
+    },
+    "cold drug split": {
+      "coverage": 0.7745,
+      "n": 4503
+    },
+    "cold target split": {
+      "coverage": 0.8041,
+      "n": 3876
+    },
+    "edge": {
+      "coverage": 0.7997,
+      "n": 798
+    },
+    "inside": {
+      "coverage": 0.7992,
+      "n": 5542
+    },
+    "inside identical": {
+      "coverage": 0.7989,
+      "n": 3722
+    },
+    "inside similar": {
+      "coverage": 0.7998,
+      "n": 1820
+    },
+    "outside_drug": {
+      "coverage": 0.7978,
+      "n": 2294
+    },
+    "outside_protein": {
+      "coverage": 0.8026,
+      "n": 3925
+    },
+    "random split": {
+      "coverage": 0.8237,
+      "n": 4180
+    },
+    "uncensored": {
+      "coverage": 0.7151,
+      "n": 6697
+    }
+  },
+  "coverage_measured_on_other_kinds": {
+    "cold_drug": {
+      "all": {
+        "coverage": 0.7711,
+        "n": 8978
+      },
+      "band high": {
+        "coverage": 0.7274,
+        "n": 5964
+      },
+      "band low": {
+        "coverage": 0.8577,
+        "n": 3014
+      },
+      "censored": {
+        "coverage": 0.8517,
+        "n": 4187
+      },
+      "cold drug split": {
+        "coverage": 0.7711,
+        "n": 8978
+      },
+      "edge": {
+        "coverage": 0.6669,
+        "n": 1273
+      },
+      "inside": {
+        "coverage": 0.5849,
+        "n": 3264
+      },
+      "inside identical": {
+        "coverage": 0.561,
+        "n": 631
+      },
+      "inside similar": {
+        "coverage": 0.5906,
+        "n": 2633
+      },
+      "outside_drug": {
+        "coverage": 0.9413,
+        "n": 4392
+      },
+      "outside_protein": {
+        "coverage": 0.6327,
+        "n": 49
+      },
+      "uncensored": {
+        "coverage": 0.7007,
+        "n": 4791
+      }
+    },
+    "cold_target": {
+      "all": {
+        "coverage": 0.878,
+        "n": 7764
+      },
+      "band high": {
+        "coverage": 0.8186,
+        "n": 3490
+      },
+      "band low": {
+        "coverage": 0.9265,
+        "n": 4274
+      },
+      "censored": {
+        "coverage": 0.9908,
+        "n": 3585
+      },
+      "cold target split": {
+        "coverage": 0.878,
+        "n": 7764
+      },
+      "outside_protein": {
+        "coverage": 0.878,
+        "n": 7764
+      },
+      "uncensored": {
+        "coverage": 0.7813,
+        "n": 4179
+      }
+    },
+    "random": {
+      "all": {
+        "coverage": 0.9469,
+        "n": 8375
+      },
+      "band high": {
+        "coverage": 0.9376,
+        "n": 3348
+      },
+      "band low": {
+        "coverage": 0.9531,
+        "n": 5027
+      },
+      "censored": {
+        "coverage": 0.9949,
+        "n": 3943
+      },
+      "edge": {
+        "coverage": 0.8469,
+        "n": 320
+      },
+      "inside": {
+        "coverage": 0.9622,
+        "n": 7830
+      },
+      "inside identical": {
+        "coverage": 0.9657,
+        "n": 6823
+      },
+      "inside similar": {
+        "coverage": 0.9384,
+        "n": 1007
+      },
+      "outside_drug": {
+        "coverage": 0.5057,
+        "n": 176
+      },
+      "outside_protein": {
+        "coverage": 0.7347,
+        "n": 49
+      },
+      "random split": {
+        "coverage": 0.9469,
+        "n": 8375
+      },
+      "uncensored": {
+        "coverage": 0.9041,
+        "n": 4432
+      }
+    }
+  },
+  "coverage_measured_on_deployed_model": {
+    "pairs": 8375,
+    "rmse": 0.6519,
+    "all": {
+      "coverage": 0.8259,
+      "n": 8375
+    },
+    "inside_identical": {
+      "coverage": 0.8205,
+      "n": 6823
+    },
+    "inside_similar": {
+      "coverage": 0.9206,
+      "n": 1007
+    },
+    "edge": {
+      "coverage": 0.8313,
+      "n": 320
+    },
+    "outside_drug": {
+      "coverage": 0.5227,
+      "n": 176
+    },
+    "outside_protein": {
+      "coverage": 0.6939,
+      "n": 49
+    },
+    "uncensored": {
+      "coverage": 0.7448,
+      "n": 4432
+    },
+    "censored": {
+      "coverage": 0.9171,
+      "n": 3943
+    }
+  }
+}

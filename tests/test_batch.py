@@ -116,3 +116,55 @@ def test_run_file_without_assess_is_unchanged(tmp_path):
     src.write_text("drug,target\nCCO,MKT\n", encoding="utf-8")
     summary, table, out = batch.run_file(str(src), fake_validate, lambda mol, seq: 6.0)
     assert summary == "### 1 of 1 pairs predicted" and len(table[0]) == 5
+
+
+def fake_interval(pkd, found):
+    """Half-width of the typical error; no interval for a pair that is far from everything."""
+    if found["domain"] == "outside" and found["drug_similarity"] < 0.2:
+        return None
+    half = found["typical_error_pKd"]
+    return pkd - half, pkd + half
+
+
+def test_interval_columns_are_added_only_when_assess_and_interval_are_given():
+    pairs = [("CCO", "MKT"), ("CCO", "ZZZ"), ("xyz", "MKT")]
+    rows = batch.predict_pairs(pairs, fake_validate, lambda mol, seq: 7.25, fake_assess, fake_interval)
+    assert (rows[0]["pKd_low"], rows[0]["pKd_high"]) == (6.45, 8.05)
+    assert (rows[1]["pKd_low"], rows[1]["pKd_high"]) == (5.85, 8.65)
+    assert rows[2]["pKd_low"] is None and rows[2]["pKd_high"] is None and "Invalid drug" in rows[2]["error"]
+    assert set(rows[0]) == set(batch.fields(True, True))
+    # An interval needs the applicability group, so it is ignored without assess, and left out when not given.
+    assert set(batch.predict_pairs(pairs[:1], fake_validate, lambda mol, seq: 7.25, None, fake_interval)[0]) == set(batch.FIELDS)
+    assert set(batch.predict_pairs(pairs[:1], fake_validate, lambda mol, seq: 7.25, fake_assess)[0]) == set(batch.fields(True))
+    assert batch.fields(False, True) == batch.FIELDS + batch.INTERVAL_FIELDS
+
+
+def test_a_pair_without_an_interval_keeps_its_prediction():
+    def far(mol, seq):
+        return dict(fake_assess(mol, seq), drug_similarity=0.1)
+    row = batch.predict_pairs([("CCO", "ZZZ")], fake_validate, lambda mol, seq: 7.25, far, fake_interval)[0]
+    assert row["pKd"] == 7.25 and row["pKd_low"] is None and row["pKd_high"] is None and row["error"] is None
+
+
+def test_csv_gets_the_interval_columns_after_the_domain_columns():
+    rows = batch.predict_pairs([("CCO", "MKT"), ("CCO", "ZZZ"), ("xyz", "MKT")], fake_validate, lambda mol, seq: 7.25,
+                               fake_assess, fake_interval)
+    lines = batch.to_csv(rows).splitlines()
+    assert lines[0] == ("drug,target,pKd,Kd_nM,error,domain,drug_similarity,protein_in_training,typical_error_pKd,"
+                        "pKd_low,pKd_high")
+    assert lines[1] == "CCO,MKT,7.25,56.23,,inside,1.0,True,0.8,6.45,8.05"
+    assert lines[2] == "CCO,ZZZ,7.25,56.23,,outside,0.31,False,1.4,5.85,8.65"
+    assert lines[3].startswith("xyz,MKT,,,Invalid drug") and lines[3].endswith(",,,,,,")
+
+
+def test_run_file_with_an_interval_has_two_more_columns(tmp_path):
+    src = tmp_path / "pairs.csv"
+    src.write_text("drug,target\nCCO,MKT\nxyz,MKT\n", encoding="utf-8")
+    summary, table, out = batch.run_file(str(src), fake_validate, lambda mol, seq: 6.0, fake_assess, fake_interval)
+    assert summary == "### 1 of 2 pairs predicted, 1 with an error (see the error column)"
+    assert table[0] == ["CCO", "MKT", 6.0, 1000.0, "", "inside", 1.0, True, 0.8, 5.2, 6.8] and table[1][5:] == [""] * 6
+    assert all(len(row) == len(batch.fields(True, True)) for row in table)
+    assert open(out, encoding="utf-8").read().splitlines()[0].endswith(",typical_error_pKd,pKd_low,pKd_high")
+    # run_file with assess only keeps the nine columns the demo already shows.
+    _, table, _ = batch.run_file(str(src), fake_validate, lambda mol, seq: 6.0, fake_assess)
+    assert len(table[0]) == len(batch.fields(True)) == 9

@@ -33,7 +33,7 @@ def copied_by_dockerfile():
 
 
 def test_the_app_imports_the_modules_this_test_expects():
-    assert {"app", "batch", "applicability", "dti_mlp"} <= local_modules()
+    assert {"app", "batch", "applicability", "dti_mlp", "uncertainty"} <= local_modules()
 
 
 def test_every_module_the_app_imports_is_copied_into_the_image():

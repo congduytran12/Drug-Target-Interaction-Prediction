@@ -17,19 +17,26 @@ DRUG = "CC(=O)Oc1ccccc1C(=O)O"
 PROTEIN = "MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVKALPDAQFEVV"
 
 
-@pytest.fixture()
-def client(monkeypatch):
+def fake_predictor_module(sha256=None):
+    """dti_mlp with a stand-in for the trained network. Like the real Predictor it knows the hash of the weights it loaded;
+    the stand-in reports the hash of the committed model unless told otherwise."""
+    import applicability
     fake = types.ModuleType("dti_mlp")
 
     class Predictor:
         def __init__(self, path):
-            pass
+            self.sha256 = sha256 or applicability.model_sha256(os.path.dirname(path))
 
         def predict(self, mol, sequence):
             return 6.0
 
     fake.Predictor = Predictor
-    monkeypatch.setitem(sys.modules, "dti_mlp", fake)
+    return fake
+
+
+@pytest.fixture()
+def client(monkeypatch):
+    monkeypatch.setitem(sys.modules, "dti_mlp", fake_predictor_module())
     monkeypatch.syspath_prepend(ROOT)
     sys.modules.pop("app", None)
     app = importlib.import_module("app")
@@ -279,17 +286,39 @@ def test_batch_json_has_the_interval_ends_and_none_for_a_pair_that_failed(client
     assert (first["pKd_low"], first["pKd_high"]) == (round(single["pKd_low"], 3), round(single["pKd_high"], 3))
 
 
-def test_batch_csv_has_two_more_columns_when_the_widths_are_there(client, module, widths):
+def test_batch_json_says_how_many_pairs_each_interval_was_measured_on(client, module, widths):
+    pairs = [{"drug": module.EXAMPLES[0]["drug"], "target": module.EXAMPLE_PROTEIN}, {"drug": DRUG, "target": PROTEIN}]
+    first, second = client.post("/predict_batch", json={"pairs": pairs}).get_json()["results"]
+    for row, pair in zip((first, second), pairs):
+        single = client.post("/predict_api", json=pair).get_json()["interval"]
+        assert row["n_calibration"] == single["n_calibration"]
+    assert (first["n_calibration"], second["n_calibration"]) == (400, 50)         # the cell, and the group (no cell of its own)
+
+
+def test_batch_csv_has_three_more_columns_when_the_widths_are_there(client, module, widths):
     body = "drug,target\n%s,%s\n" % (module.EXAMPLES[0]["drug"], module.EXAMPLE_PROTEIN)
     reply = client.post("/predict_batch", data=body, content_type="text/csv")
     row = next(csv.DictReader(io.StringIO(reply.get_data(as_text=True))))
-    assert list(row)[-3:] == ["typical_error_pKd", "pKd_low", "pKd_high"] and (row["pKd_low"], row["pKd_high"]) == ("5.1", "6.9")
+    assert list(row)[-4:] == ["typical_error_pKd", "pKd_low", "pKd_high", "n_calibration"]
+    assert (row["pKd_low"], row["pKd_high"], row["n_calibration"]) == ("5.1", "6.9", "400")
 
 
 def test_batch_csv_keeps_its_nine_columns_without_measured_widths(client, module, no_widths):
     body = "drug,target\n%s,%s\n" % (DRUG, PROTEIN)
     header = client.post("/predict_batch", data=body, content_type="text/csv").get_data(as_text=True).splitlines()[0]
     assert header == "drug,target,pKd,Kd_nM,error,domain,drug_similarity,protein_in_training,typical_error_pKd"
+
+
+def test_the_app_does_not_start_when_the_files_belong_to_other_weights_than_the_ones_it_loaded(monkeypatch):
+    """The labels (applicability.json) and the intervals (uncertainty.json) are checked against the hash of the weights the
+    predictor loaded, not against the model file on disk at the moment they are read: a deployment that replaces the model
+    and these files in between would otherwise serve this network with the other model's labels and intervals."""
+    monkeypatch.setitem(sys.modules, "dti_mlp", fake_predictor_module(sha256="0" * 64))
+    monkeypatch.syspath_prepend(ROOT)
+    sys.modules.pop("app", None)
+    with pytest.raises(ValueError, match="another model"):
+        importlib.import_module("app")
+    sys.modules.pop("app", None)
 
 
 def test_the_widths_file_of_the_repository_belongs_to_the_model_of_the_repository(module):

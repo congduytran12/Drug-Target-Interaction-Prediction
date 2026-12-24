@@ -77,15 +77,31 @@ def test_without_bands_there_are_only_groups_and_the_pooled_half_width():
     assert set(uncertainty.half_widths(groups, preds, errors, by_band=False)) == {None, "inside", "edge"}
 
 
-def test_a_cell_or_group_with_too_few_pairs_takes_the_half_width_of_the_wider_set():
+def test_a_cell_or_group_with_too_few_pairs_has_no_entry_and_the_lookup_says_which_wider_set_it_took():
     groups = np.array(["inside"] * 100 + ["edge"] * 10)
     preds = np.array([7.0] * 90 + [4.8] * 10 + [7.0] * 10)
     errors = np.concatenate([np.full(90, 2.0), np.full(10, 0.2), np.full(10, 9.0)])
     w = uncertainty.half_widths(groups, preds, errors, coverage=0.8, min_group=30)
-    assert w["inside|low"][0] == w["inside"][0] and w["inside|low"][1] == 100  # 10 low pairs: the group's own
+    assert set(w) == {None, "inside", "inside|high"}            # 10 low pairs and 10 edge pairs: nothing measured of their own
     assert w["inside|high"][0] == pytest.approx(2.0) and w["inside|high"][1] == 90
-    assert w["edge"][0] == w[None][0] and w["edge"][1] == 110                   # 10 edge pairs: all pairs
-    assert w["edge|high"][0] == w["edge"][0]
+    # the half-width and the count that come back are those of the set they were measured on, under that set's key
+    assert uncertainty.lookup(w, "inside", 4.8) == (w["inside"][0], 100, "inside")
+    assert uncertainty.lookup(w, "edge", 7.0) == (w[None][0], 110, None)
+    assert uncertainty.lookup(w, "edge", 4.8) == (w[None][0], 110, None)
+
+
+def test_n_counts_a_pair_once_however_many_rows_it_has():
+    """A pair that is a held-out pair of two kinds of split has two rows; the quantile uses both, n and min_group count the pair."""
+    groups = np.array(["inside"] * 40)
+    preds = np.full(40, 7.0)
+    errors = np.arange(1.0, 41.0)
+    pairs = np.concatenate([np.arange(20), np.arange(20)])      # 20 pairs, each twice
+    w = uncertainty.half_widths(groups, preds, errors, coverage=0.8, min_group=30, pairs=pairs)
+    assert set(w) == {None}                                      # 20 pairs are too few for a group of their own
+    assert w[None] == (uncertainty.half_width(errors, 0.8), 20)
+    w = uncertainty.half_widths(groups, preds, errors, coverage=0.8, min_group=20, pairs=pairs)
+    assert w["inside"][1] == w["inside|high"][1] == 20 and w[None][1] == 20
+    assert uncertainty.half_widths(groups, preds, errors, min_group=20)["inside"][1] == 40      # without ids: every row is a pair
 
 
 def test_lookup_goes_from_the_cell_to_the_group_to_all_pairs():
@@ -129,15 +145,59 @@ def test_widths_survive_the_json_round_trip():
     assert uncertainty.widths_of(stored) == {None: (1.2346, 1000), "inside": (0.9, 700), "inside|high": (1.4, 300)}
 
 
+USABLE = {"all": {"half_width": 1.0, "n": 100}}
+
+
 def test_load_is_none_without_the_file_and_checks_the_model_with_it(tmp_path):
     assert uncertainty.load(str(tmp_path)) is None
     (tmp_path / "model.pt").write_bytes(b"weights of one model")
-    info = {"coverage": 0.8, "model_sha256": applicability.model_sha256(str(tmp_path)), "half_widths": {}}
+    info = {"coverage": 0.8, "model_sha256": applicability.model_sha256(str(tmp_path)), "half_widths": USABLE}
     (tmp_path / uncertainty.FILE).write_text(json.dumps(info))
     assert uncertainty.load(str(tmp_path))["coverage"] == 0.8
     (tmp_path / "model.pt").write_bytes(b"weights of a retrained model")
     with pytest.raises(ValueError, match="another model"):
         uncertainty.load(str(tmp_path))
+
+
+def test_the_file_is_checked_against_the_weights_that_were_loaded_not_the_file_on_disk_now(tmp_path):
+    """A deployment can replace model.pt and the json between the moment a server loads its weights and the moment it reads
+    the json: the json has to match the weights in memory (their hash is passed in), whatever is on disk by then."""
+    import hashlib
+    old, new = b"weights loaded at start", b"weights of the deployment that came in between"
+    (tmp_path / "model.pt").write_bytes(new)                       # on disk by now: the new model, and the json of the new model
+    info = {"coverage": 0.8, "model_sha256": applicability.model_sha256(str(tmp_path)), "half_widths": USABLE}
+    (tmp_path / uncertainty.FILE).write_text(json.dumps(info))
+    assert uncertainty.load(str(tmp_path)) is not None             # compared with the disk alone, it passes ...
+    with pytest.raises(ValueError, match="another model"):         # ... but the weights in memory are the old ones
+        uncertainty.load(str(tmp_path), hashlib.sha256(old).hexdigest())
+    assert uncertainty.load(str(tmp_path), hashlib.sha256(new).hexdigest()) is not None
+
+
+@pytest.mark.parametrize("change, message", [
+    ({"base": "ensemble"}, "serves one network"),
+    ({"half_widths": {}}, "no half-width for all pairs"),
+    ({"half_widths": {"all": {"half_width": float("inf"), "n": 0}}}, "not a finite positive number"),
+    ({"half_widths": {"all": {"half_width": 1.0, "n": 9}, "edge": {"half_width": -0.3, "n": 40}}}, "not a finite positive number"),
+])
+def test_a_file_the_app_cannot_serve_is_refused_when_it_is_read(tmp_path, change, message):
+    """An ensemble file would give the one network the app serves intervals it was not measured for; an infinite half-width
+    (what too few calibration pairs give) would make the Kd range of the page impossible to compute."""
+    (tmp_path / uncertainty.FILE).write_text(json.dumps({"coverage": 0.8, "base": "single", "half_widths": USABLE, **change}))
+    with pytest.raises(ValueError, match=message):
+        uncertainty.load(str(tmp_path))
+
+
+def test_a_file_is_written_whole_or_not_at_all(tmp_path):
+    target = tmp_path / "result.json"
+    uncertainty.write_atomically(str(target), lambda f: f.write('{"v": 1}'), "w", "utf-8")
+    assert target.read_text() == '{"v": 1}'
+
+    def dies_halfway(f):
+        f.write('{"v": 2, "half')
+        raise KeyboardInterrupt
+    with pytest.raises(KeyboardInterrupt):
+        uncertainty.write_atomically(str(target), dies_halfway, "w", "utf-8")
+    assert target.read_text() == '{"v": 1}' and [p.name for p in tmp_path.iterdir()] == ["result.json"]   # no half file, no leftover
 
 
 def test_the_committed_file_describes_the_committed_model():

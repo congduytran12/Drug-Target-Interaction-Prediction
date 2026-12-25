@@ -10,3 +10,6 @@ results_improve*/
 results_uncertainty/models/
 results_uncertainty_smoke/
 results_uncertainty/*.csv
+
+# Claude Code agent kit: its UI/UX search data lives in a folder called data/
+!.claude/.shared/ui-ux-pro-max/data/

@@ -4,8 +4,9 @@ The web API (app.py) and the Hugging Face demo share this file. The model is pas
 so the logic is tested without it (tests/test_batch.py).
 
 Passing assess (applicability.Domain.assess) adds four columns that say whether each pair is inside the region
-the model was trained on and how large the model's error was on held-out pairs like it. Without it the output
-keeps the original five columns.
+the model was trained on and how large the model's error was on held-out pairs like it. Passing interval as well
+adds the two ends of the 80% interval of the predicted pKd and the number of held-out pairs it was measured on
+(uncertainty.py). Without them the output keeps the original five columns.
 """
 import csv
 import io
@@ -17,11 +18,13 @@ DRUG_NAMES = ("drug", "smiles")
 TARGET_NAMES = ("target", "protein", "sequence")
 FIELDS = ("drug", "target", "pKd", "Kd_nM", "error")
 DOMAIN_FIELDS = ("domain", "drug_similarity", "protein_in_training", "typical_error_pKd")
+INTERVAL_FIELDS = ("pKd_low", "pKd_high", "n_calibration")
 
 
-def fields(with_domain):
-    """Column names of the result: the original five, plus the domain columns when the pairs were assessed."""
-    return FIELDS + DOMAIN_FIELDS if with_domain else FIELDS
+def fields(with_domain, with_interval=False):
+    """Column names of the result: the original five, plus the domain columns when the pairs were assessed, plus the
+    two ends of the interval and the number of pairs it rests on when it was given."""
+    return FIELDS + (DOMAIN_FIELDS if with_domain else ()) + (INTERVAL_FIELDS if with_interval else ())
 
 
 def read_pairs(text):
@@ -44,12 +47,15 @@ def check_count(pairs):
     return pairs
 
 
-def predict_pairs(pairs, validate, predict, assess=None):
+def predict_pairs(pairs, validate, predict, assess=None, interval=None):
     """One row per pair. validate(drug, target) -> (molecule, sequence, error); predict(molecule, sequence) -> pKd.
 
     assess(molecule, sequence) -> dict with the DOMAIN_FIELDS is optional (applicability.Domain.assess).
+    interval(pkd, assessment) -> (low, high) pKd, or (low, high, n_calibration) with the number of held-out pairs the
+    interval was measured on, or None, is optional and needs assess (the interval depends on the applicability group).
     A pair that fails validation gets an error message and no prediction; the other pairs are not affected.
     """
+    interval = interval if assess else None
     rows = []
     for drug, target in pairs:
         mol, seq, error = validate(drug, target)
@@ -57,12 +63,20 @@ def predict_pairs(pairs, validate, predict, assess=None):
                "pKd": None, "Kd_nM": None, "error": error}
         if assess:
             row.update(dict.fromkeys(DOMAIN_FIELDS))
+        if interval:
+            row.update(dict.fromkeys(INTERVAL_FIELDS))
         if not error:
             pkd = predict(mol, seq)
             row["pKd"], row["Kd_nM"] = round(pkd, 3), float("%.4g" % 10 ** (9 - pkd))
             if assess:
                 found = assess(mol, seq)
                 row.update({k: found[k] for k in DOMAIN_FIELDS})
+                if interval:
+                    ends = interval(pkd, found)
+                    if ends:
+                        row["pKd_low"], row["pKd_high"] = round(ends[0], 3), round(ends[1], 3)
+                        if len(ends) > 2:
+                            row["n_calibration"] = int(ends[2])
         rows.append(row)
     return rows
 
@@ -74,16 +88,18 @@ def safe_cell(value):
 
 def to_csv(rows):
     out = io.StringIO()
-    writer = csv.DictWriter(out, fieldnames=fields(bool(rows) and "domain" in rows[0]), lineterminator="\n")
+    writer = csv.DictWriter(out, fieldnames=fields(bool(rows) and "domain" in rows[0], bool(rows) and "pKd_low" in rows[0]),
+                            lineterminator="\n")
     writer.writeheader()
     writer.writerows({k: safe_cell("" if v is None else v) for k, v in row.items()} for row in rows)
     return out.getvalue()
 
 
-def run_file(path, validate, predict, assess=None):
+def run_file(path, validate, predict, assess=None, interval=None):
     """For the Hugging Face demo's file upload: (summary text, table rows, path of the result CSV).
 
-    The table has the columns fields(assess is not None); give the Dataframe component those headers.
+    The table has the columns fields(assess is not None, interval is not None and assess is not None); give the
+    Dataframe component those headers.
     """
     if not path:
         return "### Choose a file first", None, None
@@ -92,7 +108,7 @@ def run_file(path, validate, predict, assess=None):
             pairs = read_pairs(f.read())
     except ValueError as err:
         return "### %s" % err, None, None
-    rows = predict_pairs(pairs, validate, predict, assess)
+    rows = predict_pairs(pairs, validate, predict, assess, interval)
     out = os.path.join(tempfile.mkdtemp(), "dti_results.csv")
     with open(out, "w", encoding="utf-8", newline="") as f:
         f.write(to_csv(rows))
@@ -103,4 +119,5 @@ def run_file(path, validate, predict, assess=None):
     outside = sum(r.get("domain") == "outside" for r in rows)
     if outside:
         summary += ", %d outside the model's applicability domain (less reliable, see the domain column)" % outside
-    return summary, [["" if r[k] is None else r[k] for k in fields(assess is not None)] for r in rows], out
+    columns = fields(assess is not None, bool(assess and interval))
+    return summary, [["" if r[k] is None else r[k] for k in columns] for r in rows], out

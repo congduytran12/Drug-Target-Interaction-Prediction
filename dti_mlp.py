@@ -4,6 +4,7 @@ Shared by train_mlp.py (training), app.py (serving) and dti_improve.py (experime
 compute the features the same way. Only needs numpy, torch and rdkit.
 """
 import glob
+import hashlib
 import io
 import os
 import numpy as np
@@ -67,10 +68,14 @@ class Predictor:
     def __init__(self, path):
         parts = sorted(glob.glob(path + ".part*"))
         if parts and not os.path.exists(path):
-            blob = io.BytesIO(b"".join(open(p, "rb").read() for p in parts))
-            ckpt = torch.load(blob, map_location="cpu", weights_only=True)
+            data = b"".join(open(p, "rb").read() for p in parts)
         else:
-            ckpt = torch.load(path, map_location="cpu", weights_only=True)
+            with open(path, "rb") as f:
+                data = f.read()
+        # The hash is of the bytes the network is built from, not of the file as it is on disk later: the files that
+        # describe this model (applicability.json, uncertainty.json) are checked against it (applicability.check_same_model).
+        self.sha256 = hashlib.sha256(data).hexdigest()
+        ckpt = torch.load(io.BytesIO(data), map_location="cpu", weights_only=True)
         self.mu = ckpt["mu"].numpy()
         self.sd = ckpt["sd"].numpy()
         self.ymu = float(ckpt["ymu"])

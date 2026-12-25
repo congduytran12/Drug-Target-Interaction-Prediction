@@ -15,7 +15,8 @@ This project implements a Drug-Target Interaction (DTI) prediction system that p
 - **Model**: MLP (2831 inputs, hidden 1024-512-128) on frozen features: Morgan count fingerprint (radius 2, 2048 bits) + protein k-mer frequencies. Weights and test metrics in `DTI_MLP/`
 - **Light to serve**: needs only PyTorch, RDKit and NumPy at run time; a prediction takes milliseconds on a CPU
 - **Applicability domain**: every prediction is labelled inside, at the edge of, or outside the region the model was trained on (similarity of the drug to the training drugs, protein seen or not), with the typical error measured for that group on held-out pairs (see Applicability domain)
-- **Web Interface**: Flask web page with example inputs, units for Kd, and the domain label next to the result
+- **Prediction interval**: an 80% interval around every predicted pKd, whose half-width was measured on held-out pairs with the same domain group and the same predicted level, with the measured coverage per group (see Prediction intervals)
+- **Web Interface**: Flask web page with example inputs, units for Kd, the interval and the domain label next to the result
 - **REST API**: JSON-based API endpoint for programmatic access
 - **Batch prediction**: up to 200 drug-target pairs per request as JSON or CSV (`POST /predict_batch`)
 - **Docker Support**: Containerized deployment with health checks
@@ -106,7 +107,7 @@ The training process:
 2. `train_mlp.py` filters Kd to 0.001-1,000,000 nM, converts it to pKd and averages duplicated drug-target pairs
 3. Trains the model and saves it to `DTI_MLP/` together with the test metrics (`metrics.json`)
 
-After every retraining run `python build_applicability.py`: it rewrites `DTI_MLP/applicability.npz` and `applicability.json`, which the web app uses to label predictions (see Applicability domain). `pytest` fails while these files belong to another model.
+After every retraining run `python build_applicability.py`: it rewrites `DTI_MLP/applicability.npz` and `applicability.json`, which the web app uses to label predictions (see Applicability domain). `pytest` fails while these files belong to another model. The same holds for `DTI_MLP/uncertainty.json`, the half-widths of the prediction intervals, which `python dti_uncertainty.py export` rewrites (see Prediction intervals).
 
 ## Usage
 
@@ -125,7 +126,7 @@ The application will be available at `http://localhost:5000`
    - **Drug SMILES**: The SMILES representation of the drug molecule
    - **Protein Sequence**: The amino acid sequence of the target protein
    - or click one of the three example buttons (carbonic anhydrase II with a drug that is inside, at the edge of, or outside the domain)
-3. Click "Predict" to get the predicted pKd, the Kd with a readable unit, the domain label with its explanation, the closest training drug and whether the protein was in the training data
+3. Click "Predict" to get the predicted pKd, the Kd with a readable unit, the 80% interval, the domain label with its explanation, the closest training drug and whether the protein was in the training data
 
 ![The web page after a prediction at the edge of the domain](docs/web-page.png)
 
@@ -158,10 +159,12 @@ curl -X POST http://localhost:5000/predict_api \
 {"binding_affinity": 7.08, "kd_nM": 83.8,
  "applicability": {"domain": "outside", "drug_similarity": 0.37, "protein_in_training": false,
                    "nearest_training_drug": "CC(C)C[C@H](NC(=O)[C@@H](O)[C@H](N)Cc1ccccc1)C(=O)O",
-                   "typical_error_pKd": 1.37, "message": "This exact protein sequence was not in the training data ..."}}
+                   "typical_error_pKd": 1.37, "message": "This exact protein sequence was not in the training data ..."},
+ "interval": {"coverage": 0.8, "pKd_low": 5.30, "pKd_high": 8.85, "Kd_nM_low": 1.40, "Kd_nM_high": 5026,
+              "half_width": 1.778, "based_on": "outside_protein|high", "n_calibration": 3542}}
 ```
 
-`binding_affinity` is the predicted pKd (higher means tighter binding) and `kd_nM` the corresponding Kd in nM (`10 ** (9 - pKd)`). Earlier versions returned a 0-100 score under the same key. `applicability` says how close the pair is to the training data: `domain` is `inside`, `edge` or `outside`, `drug_similarity` the Tanimoto similarity (0 to 1) of the drug to its closest training drug (`nearest_training_drug`), `protein_in_training` whether this exact sequence was trained on, `typical_error_pKd` the RMSE of the model on held-out pairs in the same group (inside, edge, outside with a far drug, or outside with a new protein), and `message` a sentence for people. Here the label is `outside` for two reasons: GFP was not in the training data and ibuprofen is unlike every training drug. Invalid input returns HTTP 400 with `{"error": "..."}`. The SMILES string must parse with RDKit, and the protein sequence must use only the 20 standard amino-acid letters.
+`binding_affinity` is the predicted pKd (higher means tighter binding) and `kd_nM` the corresponding Kd in nM (`10 ** (9 - pKd)`). Earlier versions returned a 0-100 score under the same key. `applicability` says how close the pair is to the training data: `domain` is `inside`, `edge` or `outside`, `drug_similarity` the Tanimoto similarity (0 to 1) of the drug to its closest training drug (`nearest_training_drug`), `protein_in_training` whether this exact sequence was trained on, `typical_error_pKd` the RMSE of the model on held-out pairs in the same group (inside, edge, outside with a far drug, or outside with a new protein), and `message` a sentence for people. `interval` is the 80% interval of the predicted pKd (and the matching range of Kd, turned around because a higher Kd is a lower pKd): `half_width` is the pKd distance from the prediction to either end, `based_on` the group and prediction band whose held-out pairs it was measured on, and `n_calibration` how many pairs that was (see Prediction intervals); it is `null` when `DTI_MLP/uncertainty.json` is missing. Here the label is `outside` for two reasons: GFP was not in the training data and ibuprofen is unlike every training drug. Invalid input returns HTTP 400 with `{"error": "..."}`. The SMILES string must parse with RDKit, and the protein sequence must use only the 20 standard amino-acid letters.
 
 **Batch prediction**: `POST /predict_batch` scores up to 200 pairs in one request. Send JSON,
 
@@ -171,7 +174,7 @@ curl -X POST http://localhost:5000/predict_batch \
   -d '{"pairs": [{"drug": "CC(=O)Oc1ccccc1C(=O)O", "target": "MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVKALPDAQFEVV"}]}'
 ```
 
-and the reply is `{"results": [{"drug": ..., "target": ..., "pKd": ..., "Kd_nM": ..., "error": null, "domain": "outside", "drug_similarity": 0.41, "protein_in_training": false, "typical_error_pKd": 1.37}, ...]}`. Or send a CSV with the columns `drug` (or `smiles`) and `target` (or `protein`, `sequence`) and the header `Content-Type: text/csv` (`curl --data-binary @pairs.csv -H "Content-Type: text/csv" ...`) and the reply is a CSV with the columns `drug,target,pKd,Kd_nM,error,domain,drug_similarity,protein_in_training,typical_error_pKd` (the last four were added after the first five, so a reader that picks columns by position keeps working; `typical_error_pKd` is the same number as in the single prediction: the typical error of the model on held-out pairs with the same label). A pair that fails validation gets its own `error`, no prediction and empty domain columns; the other pairs are still predicted. More than 200 pairs, or a request that is not in one of these two formats, returns HTTP 400. The combined [ml-demos Space](https://huggingface.co/spaces/congduytran12/ml-demos) has the same feature as a CSV upload.
+and the reply is `{"results": [{"drug": ..., "target": ..., "pKd": ..., "Kd_nM": ..., "error": null, "domain": "outside", "drug_similarity": 0.41, "protein_in_training": false, "typical_error_pKd": 1.37, "pKd_low": 4.49, "pKd_high": 8.05, "n_calibration": 3542}, ...]}`. Or send a CSV with the columns `drug` (or `smiles`) and `target` (or `protein`, `sequence`) and the header `Content-Type: text/csv` (`curl --data-binary @pairs.csv -H "Content-Type: text/csv" ...`) and the reply is a CSV with the columns `drug,target,pKd,Kd_nM,error,domain,drug_similarity,protein_in_training,typical_error_pKd,pKd_low,pKd_high,n_calibration` (everything after the first five was added later, so a reader that picks columns by position keeps working; `typical_error_pKd` is the same number as in the single prediction: the typical error of the model on held-out pairs with the same label; `pKd_low` and `pKd_high` are the ends of the 80% interval and `n_calibration` the number of held-out pairs it was measured on, as in the single prediction, and the three columns are left out when `uncertainty.json` is missing). A pair that fails validation gets its own `error`, no prediction and empty domain columns; the other pairs are still predicted. More than 200 pairs, or a request that is not in one of these two formats, returns HTTP 400. The combined [ml-demos Space](https://huggingface.co/spaces/congduytran12/ml-demos) has the same feature as a CSV upload.
 
 ## Evaluation
 
@@ -269,11 +272,73 @@ python build_applicability.py --plot docs/applicability.png
 
 The script first rebuilds the exact train/validation/test split of `train_mlp.py` and stops, writing nothing, unless the model's RMSE on the rebuilt test pairs equals the one in `DTI_MLP/metrics.json`; this proves the "training drugs" are the ones the model saw. It then writes `DTI_MLP/applicability.npz` (fingerprints and SMILES of the training drugs, hashes of the training proteins) and `DTI_MLP/applicability.json` (thresholds, the table above, the SHA-256 of the model file), and stops if the error no longer rises by at least 10% from inside to edge and from edge to a far drug (and is not at least 10% higher for a new protein than inside), on both the test and the validation split. `pytest` fails while the files belong to another model or to another split of the committed data.
 
+## Prediction intervals
+
+Every prediction also carries an 80% interval (web page, `/predict_api`, `/predict_batch`), for example "pKd 6.93, 80% interval pKd 5.3 to 8.5 (Kd 2.89 nM to 4.69 uM)". `uncertainty.py` measures it instead of assuming a distribution, with split conformal prediction: on a set of held-out pairs, the half-width is the ceil((n + 1) * 0.8)-th smallest value of |recorded pKd - predicted pKd|, so about 80% of pairs like those have an error no larger than that. A drug-target pair can be a held-out pair of two kinds of split (see below) and is then predicted twice, by networks with different training sets: both predictions are in the quantile, but every count below (and `n_calibration`) counts the pair once, and the evaluations keep a pair on one side of the split between calibration and measurement. The error of this model differs a lot from pair to pair, so a half-width is measured for every *cell*, a combination of a calibration group and a prediction band, from the held-out pairs of that cell only (a "Mondrian" conformal predictor):
+
+- **Calibration group**: the labels of the Applicability domain, with `inside` split in two. A drug whose fingerprint is that of a training drug was seen in training, with other proteins; a merely similar drug (Tanimoto 0.70 to below 1) was not. Their errors are far apart (table below): with one half-width for every pair, the first kind is covered too often (0.918) and the second too rarely (0.768).
+- **Prediction band**: predicted pKd below 5.5, or 5.5 and above. 47% of the recorded labels sit exactly at the cutoff pKd 5 (see Limitations), and they are concentrated among the low predictions: 70% of the 12,315 held-out predictions below 5.5 have the recorded value at the cutoff, against 24% of the other 12,802. The low band gets a much narrower interval (half-widths 0.26 to 0.89 against 1.11 to 1.78).
+
+A cell with fewer than 30 held-out pairs has no half-width of its own: the app takes the one of its group, and for a group with fewer than 30 the one of all pairs, and `based_on` and `n_calibration` then name that group (or `all`) and its count (no such cell exists in the served file). The half-widths served by the app (`DTI_MLP/uncertainty.json`; pKd units, the full width of the interval is twice that):
+
+| Calibration group | Held-out pairs | Half-width | Predicted below 5.5 | Predicted 5.5 or more |
+|---|---|---|---|---|
+| inside, drug identical to a training drug | 7,338 | 0.66 | 0.26 (4,603 pairs) | 1.11 (2,741) |
+| inside, similar drug | 3,451 | 1.31 | 0.89 (1,073) | 1.57 (2,393) |
+| edge | 1,531 | 1.43 | 0.86 (610) | 1.60 (931) |
+| outside, far drug | 4,531 | 1.30 | 0.45 (1,646) | 1.50 (2,891) |
+| outside, new protein | 7,831 | 1.41 | 0.65 (4,294) | 1.78 (3,542) |
+
+### Where the held-out pairs come from
+
+The deployed network's own 8,375 test pairs hold only 176 pairs with a far drug and 49 with a new protein, too few to measure those groups. `dti_uncertainty.py` therefore trains 5 networks with the recipe of `train_mlp.py` (same features, loss, optimiser and early stopping) on each of three splits of `BindingDB.csv`, and pools the held-out pairs of all 15: the random 70/10/20 split with seed 1 (the split of the deployed model), a cold-drug split and a cold-target split (no test drug, or protein, is in training or validation). The first network of the random split has the recipe, the split and the seed of the deployed model, but it is a replica and not the served weights (test RMSE 0.655 against 0.652; the five networks of that split have 0.651 to 0.655). The half-widths are measured on the first network of each split; the other four are used only for the ensemble comparison below. The 15 networks took 23 minutes on 2 CPU cores (about 3 minutes for a network of the random split; the cold splits stop after 9 or 10 epochs).
+
+| Split | Held-out pairs | inside, identical drug | inside, similar drug | edge | outside, far drug | outside, new protein | at the cutoff pKd 5 |
+|---|---|---|---|---|---|---|---|
+| random | 8,375 | 6,823 | 1,007 | 320 | 176 | 49 | 47.1% |
+| cold drug | 8,978 | 631 | 2,633 | 1,273 | 4,392 | 49 | 46.6% |
+| cold target | 7,764 | 0 | 0 | 0 | 0 | 7,764 | 46.2% |
+| all, rows | 25,117 | 7,454 | 3,640 | 1,593 | 4,568 | 7,862 | |
+| all, distinct pairs | 20,461 | 7,338 | 3,451 | 1,531 | 4,531 | 7,831 | |
+
+The groups are measured against the training part of each split, as the app does for a new pair. The three splits hold 25,117 held-out predictions of 20,461 distinct pairs: 4,339 pairs are held out in two kinds of split (4,022) or in all three (317) and are predicted once for each, by networks that did not train on the same pairs, so the same pair can fall in two groups (the groups add up to 24,682 pairs, more than 20,461). The half-widths are quantiles of all 25,117 rows; the counts in the first table count each pair once in each group it falls in.
+
+### How well does it hold?
+
+Calibration on a random half of the pooled pairs, measurement on the other half (a pair is on one side only, with all its rows), repeated for 40 random halvings (the mean is shown). The target is 0.80 everywhere. The last column is the mean full width of the interval in pKd units.
+
+| Recipe (one network) | all | inside, identical | inside, similar | edge | far drug | new protein | predicted < 5.5 | predicted >= 5.5 | width |
+|---|---|---|---|---|---|---|---|---|---|
+| one half-width for every pair | 0.801 | 0.918 | 0.768 | 0.720 | 0.761 | 0.743 | 0.923 | 0.682 | 2.35 |
+| one per group | 0.800 | 0.800 | 0.798 | 0.802 | 0.798 | 0.801 | 0.918 | 0.686 | 2.30 |
+| **one per group and band (served)** | 0.801 | 0.801 | 0.799 | 0.801 | 0.800 | 0.801 | 0.800 | 0.801 | **2.04** |
+
+By kind of split and by kind of label, for the served recipe on the same halves: 0.825 on random-split pairs, 0.776 on cold-drug pairs and 0.803 on cold-target pairs; 0.898 for the pairs whose recorded value is the cutoff and **0.715 for the pairs with a real measurement**. The intervals are about what BindingDB records for a pair, and the cutoff pairs, which the model predicts well, make up for part of the misses on the measured ones.
+
+Three further checks, all in `results_uncertainty/analysis.txt` and recorded in `uncertainty.json`:
+
+- **On the deployed network itself.** The numbers above come from networks retrained with the recipe, not from the weights in `DTI_MLP/`. `python dti_uncertainty.py export --check-deployed` also predicts the 8,375 test pairs with the served weights (it stops unless their RMSE is the 0.652 of `metrics.json`) and counts how many fall inside the served intervals: **82.6% overall** (inside with an identical drug 82.1% of 6,823 pairs, inside with a similar drug 92.1% of 1,007, edge 83.1% of 320), but **only 52.3% of the 176 far-drug pairs** and 69.4% of the 49 new-protein pairs, and 74.5% of the 4,432 pairs with a real measurement. These pairs are part of what the half-widths were measured on, so this checks that the numbers fit the served network and is not an independent test. The far-drug group's 4,568 held-out predictions are 96% from the cold-drug split (4,392), 66% of which have the recorded value at the cutoff and are predicted well, while only 1 of the 176 far-drug pairs of the random split has (0.6%). The half-width of that cell is therefore set mostly by easy pairs, and it is too small for far-drug pairs with a real measurement.
+- **A kind of pair that is not in the calibration.** Calibrating on two kinds of split and measuring on the third (without the pairs that are also held out in the third: their recorded labels would be shared) covers 0.947 of the random-split pairs (too wide: the cold splits have larger errors), 0.778 of the cold-drug pairs (inside the domain only 0.56 to 0.59, because these cells then come from the random split alone) and 0.878 of the cold-target pairs. Calibrating on the random split alone, which is all the deployed network's own test pairs can give, covers 0.779 of the cold-drug pairs and 0.878 of the cold-target pairs. The coverage therefore holds for pairs like the ones the half-widths were measured on: for a kind of split that was left out it ranged from 0.78 to 0.95, and for the 176 far-drug pairs of the random split it was 0.51.
+- **An ensemble.** The five networks of a split, averaged, have a lower RMSE than one network: 0.635 against 0.653 (random), 1.052 against 1.073 (cold drug) and 1.172 against 1.189 (cold target). Intervals around the mean are 4% narrower (1.96 against 2.04) at the same coverage. The spread of the five predictions says something about the error (Spearman correlation with the absolute error 0.58 random, 0.29 cold drug, 0.33 cold target), but intervals scaled by it are not better than one half-width per cell: they cover 0.874 of the pairs predicted below 5.5 and 0.736 of the others, at width 2.11. The app serves one network: an ensemble would be about 70 MB instead of 14 MB, for an RMSE lower by 0.017 to 0.021 pKd units and 4% narrower intervals.
+
+What the numbers do not say: the interval is not a guarantee for one pair but an average over the three kinds of held-out pairs and over the recorded labels (47% of them the cutoff); it assumes the pair is like the held-out pairs; and it says nothing about whether the drug binds the protein (see Limitations).
+
+To rebuild after retraining (the first command repeats the 23-minute experiment and is resumable; the others take seconds):
+
+```bash
+python dti_uncertainty.py train --seeds 1 --members 5     # 15 networks, saves results_uncertainty/preds_*.npz
+python dti_uncertainty.py analyze > results_uncertainty/analysis.txt
+python dti_uncertainty.py export --check-deployed         # writes DTI_MLP/uncertainty.json
+```
+
+`train` needs PyTorch and `BindingDB.csv`. Every file it writes records the data, recipe, network and split it was made with (a hash), the ids of its pairs and the number of networks it was started for, and a network is added to a file only when all of that is the same as now: after a change of data or recipe `train` stops without touching the files (use another `--out` folder). `analyze` and `export` need only the saved predictions (committed, 0.6 MB); the committed ones were made before the ids and the record were saved, so for them the pair ids are rebuilt from `BindingDB.csv` (whose labels must equal the labels of the held-out pairs, which checks the data and the split but not the recipe; `uncertainty.json` then has `setup_sha256: null`). `export` stops when a run has fewer networks than it was started for, when a kind of split is missing, or when the files were made with different data or recipes, and it writes only intervals the app can serve (one network, finite half-widths). For the check on the deployed network, PyTorch and `BindingDB.csv` are needed. `uncertainty.json` stores the SHA-256 of the model file, and the app and `pytest` refuse a file that belongs to another model. The runtime part (`uncertainty.py`) needs only NumPy.
+
 ## Limitations
 
 - The deployed model was trained on a random 70/10/20 split of drug-target pairs (test RMSE 0.65 pKd, Pearson 0.87). For drugs or proteins that are not in BindingDB the error is larger (about 1.0 to 1.2 pKd in the cold splits above), and there the model does not beat a per-protein or per-drug average. Treat predictions for new molecules as a rough ranking. The web page and the API say when a pair is outside the region the model was trained on (see Applicability domain).
 - The model sees the drug and the protein through separate features and has no interaction layer, so a large part of its accuracy comes from knowing how strongly each drug and each protein binds on average. A pair that does not interact at all can still get a high score: the README example (ibuprofen and GFP) is predicted at pKd 7.08, and a few random proteins get pKd above 7 for ibuprofen even though the mean over 40 random proteins is 5.5. Do not read a single prediction as evidence that a drug binds a protein.
 - 47% of the BindingDB Kd values are censored at 10 uM (pKd 5), which pulls predictions toward that value. Treating them differently in the loss (see above) did not remove the effect, and the deployed model uses plain `mse`.
+- The 80% interval holds for 80% of the pooled held-out pairs and for 72% of those whose recorded value is a real measurement; on the deployed network's own 176 far-drug test pairs it held for only 52%, and for a kind of pair that was left out of the calibration it ranged from 0.78 to 0.95 (see Prediction intervals).
 
 ## Project Structure
 
@@ -282,10 +347,12 @@ Drug-Target-Interaction-Prediction/
 ├── app.py                  # Flask web application
 ├── applicability.py       # Labels a prediction inside / edge / outside the training data (needs only NumPy and RDKit)
 ├── batch.py               # Reads and writes the CSV files of batch prediction (also used by the Hugging Face demo)
-├── tests/                 # pytest: batch logic, web page and API (the model is replaced by a stand-in), applicability labels, Dockerfile contents
+├── uncertainty.py         # Conformal half-widths of the 80% interval, reading DTI_MLP/uncertainty.json and writing files atomically (needs only NumPy)
+├── tests/                 # pytest: batch logic, web page and API (the model is replaced by a stand-in), applicability labels, prediction intervals, Dockerfile contents
 ├── dti_mlp.py             # Features, network and Predictor shared by app.py and the training scripts
 ├── train_mlp.py           # Trains the deployed model (writes DTI_MLP/)
 ├── build_applicability.py # Measures the error by label on the held-out pairs and writes DTI_MLP/applicability.*; run after training
+├── dti_uncertainty.py     # Trains the 15 networks, measures the coverage of the intervals and writes DTI_MLP/uncertainty.json
 ├── prepare_data.py        # Downloads BindingDB_Kd from TDC and writes BindingDB.csv
 ├── train_logkd.py         # Training script for the earlier DeepPurpose pKd model
 ├── dti_improve.py         # Feature, censored-label and multi-seed experiments (frozen features + MLP)
@@ -297,7 +364,9 @@ Drug-Target-Interaction-Prediction/
 │   ├── model.pt.part00-03   # model.pt split into 4 parts
 │   ├── metrics.json
 │   ├── applicability.npz    # training-drug fingerprints and SMILES, training-protein hashes
-│   └── applicability.json   # thresholds, error per label, SHA-256 of the model file
+│   ├── applicability.json   # thresholds, error per label, SHA-256 of the model file
+│   └── uncertainty.json     # half-widths of the 80% interval per group and band, measured coverage, SHA-256 of the model file
+├── results_uncertainty/  # Predictions of the 15 networks on their held-out pairs (preds_*.npz) and the printout of the analysis
 ├── docs/                 # Images of this README (page screenshot, applicability figure)
 ├── data/                 # TDC download cache (created by prepare_data.py, not committed)
 ├── notebooks/            # cold-split evaluation (Colab notebook + local GPU script) and the Colab notebook for dti_improve.py

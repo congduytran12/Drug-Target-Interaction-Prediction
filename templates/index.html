@@ -53,6 +53,11 @@
   <section id="result" class="card result" aria-labelledby="result-title" tabindex="-1">
     <h2 id="result-title">Predicted binding affinity</h2>
     <p class="numbers"><span class="big">pKd {{ result.pkd }}</span> <span class="sub">Kd &asymp; {{ result.kd }}</span></p>
+    {% if result.interval %}
+    <p class="interval"><strong>{{ result.interval.percent }}% interval:</strong> pKd {{ result.interval.low }} to
+      {{ result.interval.high }} (Kd {{ result.interval.kd_low }} to {{ result.interval.kd_high }}).
+      <span class="hint">Measured on {{ '{:,}'.format(result.interval.n) }} held-out pairs like this one.</span></p>
+    {% endif %}
     <div class="domain domain-{{ d['domain'] }}">
       <p class="badge"><span class="icon" aria-hidden="true">{{ {'inside': '✓', 'edge': '!', 'outside': '✕'}[d['domain']] }}</span>
         {{ {'inside': 'Inside the model’s domain', 'edge': 'At the edge of the model’s domain', 'outside': 'Outside the model’s domain'}[d['domain']] }}</p>
@@ -74,6 +79,16 @@
       <li><strong>A high score does not mean the drug binds this protein.</strong> The model has no drug&ndash;protein
         interaction layer and can predict high values for pairs that do not interact, so read the result as a rough
         estimate, not as evidence of binding.</li>
+      {% if result and result.interval %}
+      <li><strong>The interval</strong> is the range in which the recorded pKd fell for {{ result.interval.percent }}% of
+        held-out pairs like this one: the same domain label (inside pairs are split into a drug whose fingerprint is a
+        training drug&rsquo;s and a merely similar one) and a similar predicted level (below or above pKd 5.5). It is
+        about what BindingDB records for a pair, not about its true affinity: about half of the recorded values are the
+        cutoff pKd 5 (&ldquo;Kd above 10 &micro;M&rdquo;), where the exact value is unknown.
+        {% if result.interval.measured_percent %}For recorded values that are real measurements, not the cutoff, it held
+        for about {{ result.interval.measured_percent }}% of the pairs.{% endif %}
+        It was measured on held-out BindingDB pairs, so for other kinds of pairs it can be too narrow or too wide.</li>
+      {% endif %}
       <li><strong>The domain label</strong> compares the drug and protein with the {{ '{:,}'.format(training.n_drugs) }}
         drugs and {{ '{:,}'.format(training.n_proteins) }} proteins the model was trained on. <em>Inside</em>: the
         closest training drug has a Tanimoto similarity of at least {{ '%.2f' % thresholds.close }} and the protein was

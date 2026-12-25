@@ -1,0 +1,156 @@
+Runs:
+kind         seed
+cold_drug    1       8978
+cold_target  1       7764
+random       1       8375
+
+25117 rows are held-out predictions of 20461 distinct drug-target pairs (a pair that is a test pair of two kinds of split is predicted twice, by networks with different training sets).
+
+Calibration groups of the held-out pairs (all runs):
+cal          inside_identical  inside_similar  edge  outside_drug  outside_protein
+kind                                                                              
+cold_drug                 631            2633  1273          4392               49
+cold_target                 0               0     0             0             7764
+random                   6823            1007   320           176               49
+
+Share of recorded labels at the pKd 5 cutoff, and of the predictions below 5.5, by kind:
+             cens   low
+kind                   
+cold_drug   0.466 0.336
+cold_target 0.462 0.550
+random      0.471 0.600
+
+1. Ensemble against one network (test RMSE in pKd units; mean over seeds)
+             single_mean  single_sd  single_0  ensemble  single_mean_unc  ensemble_unc
+kind                                                                                  
+cold_drug          1.073      0.028     1.089     1.052            1.131         1.103
+cold_target        1.189      0.014     1.209     1.172            1.550         1.534
+random             0.653      0.001     0.655     0.635            0.858         0.836
+
+2. Does the spread of the members say anything about the error?
+       kind           group    n  spearman(sigma, |error|)
+  cold_drug             all 8978                     0.285
+  cold_drug          inside 3264                     0.124
+  cold_drug            edge 1273                     0.346
+  cold_drug    outside_drug 4392                     0.408
+cold_target             all 7764                     0.333
+cold_target outside_protein 7764                     0.333
+     random             all 8375                     0.579
+     random          inside 7830                     0.580
+     random            edge  320                     0.131
+
+3. 80% intervals, calibrated on one half of the pooled held-out pairs and measured on the other half
+coverage:
+slice             all  inside  edge  outside_drug  outside_protein  inside identical  inside similar  band low  band high  uncensored  censored  random split  cold drug split  cold target split
+base     method                                                                                                                                                                                  
+ensemble cell   0.801   0.800 0.803         0.799            0.802             0.801           0.798     0.802      0.800       0.712     0.902         0.825            0.776              0.803
+         global 0.801   0.866 0.721         0.770            0.743             0.916           0.764     0.925      0.689       0.712     0.902         0.918            0.740              0.745
+         group  0.801   0.800 0.803         0.800            0.801             0.801           0.799     0.920      0.693       0.702     0.913         0.842            0.760              0.803
+         scaled 0.801   0.800 0.801         0.800            0.802             0.802           0.797     0.874      0.735       0.701     0.915         0.825            0.776              0.804
+single   cell   0.801   0.801 0.801         0.800            0.801             0.801           0.799     0.800      0.801       0.715     0.898         0.825            0.776              0.803
+         global 0.801   0.869 0.720         0.761            0.743             0.918           0.769     0.923      0.682       0.719     0.894         0.922            0.736              0.745
+         group  0.800   0.799 0.802         0.798            0.801             0.800           0.797     0.918      0.686       0.706     0.908         0.840            0.760              0.803
+mean width (pKd units, full width of the interval):
+slice             all  inside  edge  outside_drug  outside_protein  inside identical  inside similar  band low  band high  uncensored  censored  random split  cold drug split  cold target split
+base     method                                                                                                                                                                                  
+ensemble cell   1.958   1.589 2.614         2.165            2.224             1.085           2.626     0.930      2.880       2.423     1.426         1.293            2.354              2.218
+         global 2.251   2.251 2.251         2.251            2.251             2.251           2.251     2.251      2.251       2.251     2.251         2.251            2.251              2.251
+         group  2.207   1.684 2.708         2.421            2.721             1.271           2.532     2.100      2.303       2.261     2.145         1.511            2.414              2.721
+         scaled 2.110   1.575 2.785         2.292            2.624             0.975           2.809     1.357      2.786       2.499     1.666         1.176            2.545              2.617
+single   cell   2.044   1.675 2.640         2.238            2.333             1.165           2.722     1.021      3.030       2.520     1.501         1.379            2.423              2.326
+         global 2.353   2.353 2.353         2.353            2.353             2.353           2.353     2.353      2.353       2.353     2.353         2.353            2.353              2.353
+         group  2.303   1.739 2.851         2.593            2.821             1.315           2.610     2.207      2.396       2.354     2.244         1.566            2.545              2.821
+
+4. Calibrated on the other kinds of split, measured on cold_drug
+coverage:
+slice             all  inside  edge  outside_drug  outside_protein  inside identical  inside similar  band low  band high  uncensored  censored  random split  cold drug split  cold target split
+base     method                                                                                                                                                                                  
+ensemble cell   0.779   0.581 0.712         0.949            0.592             0.574           0.583     0.860      0.744       0.703     0.867           NaN            0.779                NaN
+         global 0.684   0.659 0.632         0.719            0.510             0.624           0.668     0.884      0.594       0.651     0.722           NaN            0.684                NaN
+         group  0.756   0.538 0.707         0.934            0.694             0.360           0.580     0.895      0.695       0.674     0.850           NaN            0.756                NaN
+         scaled 0.813   0.655 0.834         0.926            0.694             0.532           0.685     0.866      0.790       0.763     0.871           NaN            0.813                NaN
+single   cell   0.778   0.585 0.719         0.940            0.633             0.564           0.590     0.857      0.738       0.707     0.860           NaN            0.778                NaN
+         global 0.679   0.661 0.637         0.706            0.531             0.623           0.670     0.891      0.572       0.662     0.698           NaN            0.679                NaN
+         group  0.744   0.550 0.661         0.913            0.694             0.395           0.587     0.887      0.672       0.672     0.827           NaN            0.744                NaN
+mean width:
+slice             all  inside  edge  outside_drug  outside_protein  inside identical  inside similar  band low  band high  uncensored  censored  random split  cold drug split  cold target split
+base     method                                                                                                                                                                                  
+ensemble cell   2.655   1.622 2.231         3.545            2.711             1.814           1.575     2.180      2.866       2.419     2.924           NaN            2.655                NaN
+         global 1.962   1.962 1.962         1.962            1.962             1.962           1.962     1.962      1.962       1.962     1.962           NaN            1.962                NaN
+         group  2.622   1.481 2.287         3.566            2.720             1.082           1.577     2.743      2.568       2.258     3.038           NaN            2.622                NaN
+         scaled 3.060   2.168 3.225         3.670            3.499             1.717           2.276     1.990      3.537       3.127     2.984           NaN            3.060                NaN
+single   cell   2.693   1.678 2.363         3.541            2.888             1.851           1.637     2.186      2.949       2.479     2.938           NaN            2.693                NaN
+         global 2.028   2.028 2.028         2.028            2.028             2.028           2.028     2.028      2.028       2.028     2.028           NaN            2.028                NaN
+         group  2.588   1.540 2.178         3.483            2.852             1.124           1.640     2.691      2.536       2.246     2.980           NaN            2.588                NaN
+
+4. Calibrated on the other kinds of split, measured on cold_target
+coverage:
+slice             all  inside  edge  outside_drug  outside_protein  inside identical  inside similar  band low  band high  uncensored  censored  random split  cold drug split  cold target split
+base     method                                                                                                                                                                                  
+ensemble cell   0.896     NaN   NaN           NaN            0.896               NaN             NaN     0.935      0.853       0.811     0.995           NaN              NaN              0.896
+         global 0.712     NaN   NaN           NaN            0.712               NaN             NaN     0.865      0.544       0.513     0.945           NaN              NaN              0.712
+         group  0.890     NaN   NaN           NaN            0.890               NaN             NaN     0.935      0.840       0.801     0.994           NaN              NaN              0.890
+         scaled 0.858     NaN   NaN           NaN            0.858               NaN             NaN     0.876      0.838       0.747     0.987           NaN              NaN              0.858
+single   cell   0.878     NaN   NaN           NaN            0.878               NaN             NaN     0.927      0.819       0.782     0.991           NaN              NaN              0.878
+         global 0.715     NaN   NaN           NaN            0.715               NaN             NaN     0.861      0.536       0.512     0.952           NaN              NaN              0.715
+         group  0.878     NaN   NaN           NaN            0.878               NaN             NaN     0.927      0.819       0.782     0.991           NaN              NaN              0.878
+mean width:
+slice             all  inside  edge  outside_drug  outside_protein  inside identical  inside similar  band low  band high  uncensored  censored  random split  cold drug split  cold target split
+base     method                                                                                                                                                                                  
+ensemble cell   3.817     NaN   NaN           NaN            3.817               NaN             NaN     3.754      3.887       3.849     3.780           NaN              NaN              3.817
+         global 2.037     NaN   NaN           NaN            2.037               NaN             NaN     2.037      2.037       2.037     2.037           NaN              NaN              2.037
+         group  3.754     NaN   NaN           NaN            3.754               NaN             NaN     3.754      3.754       3.754     3.754           NaN              NaN              3.754
+         scaled 3.272     NaN   NaN           NaN            3.272               NaN             NaN     2.376      4.262       3.684     2.790           NaN              NaN              3.272
+single   cell   3.724     NaN   NaN           NaN            3.724               NaN             NaN     3.724      3.724       3.724     3.724           NaN              NaN              3.724
+         global 2.131     NaN   NaN           NaN            2.131               NaN             NaN     2.131      2.131       2.131     2.131           NaN              NaN              2.131
+         group  3.724     NaN   NaN           NaN            3.724               NaN             NaN     3.724      3.724       3.724     3.724           NaN              NaN              3.724
+
+4. Calibrated on the other kinds of split, measured on random
+coverage:
+slice             all  inside  edge  outside_drug  outside_protein  inside identical  inside similar  band low  band high  uncensored  censored  random split  cold drug split  cold target split
+base     method                                                                                                                                                                                  
+ensemble cell   0.947   0.962 0.866         0.472            0.735             0.965           0.941     0.952      0.939       0.903     0.996         0.947              NaN                NaN
+         global 0.943   0.954 0.869         0.665            0.633             0.956           0.936     0.978      0.890       0.898     0.992         0.943              NaN                NaN
+         group  0.961   0.973 0.887         0.642            0.653             0.975           0.961     0.984      0.928       0.931     0.995         0.961              NaN                NaN
+         scaled 0.921   0.935 0.775         0.636            0.673             0.937           0.918     0.941      0.890       0.856     0.994         0.921              NaN                NaN
+single   cell   0.947   0.962 0.847         0.511            0.735             0.966           0.936     0.953      0.938       0.904     0.995         0.947              NaN                NaN
+         global 0.946   0.956 0.869         0.710            0.612             0.960           0.931     0.980      0.895       0.906     0.991         0.946              NaN                NaN
+         group  0.959   0.971 0.887         0.648            0.612             0.974           0.948     0.983      0.922       0.927     0.994         0.959              NaN                NaN
+mean width:
+slice             all  inside  edge  outside_drug  outside_protein  inside identical  inside similar  band low  band high  uncensored  censored  random split  cold drug split  cold target split
+base     method                                                                                                                                                                                  
+ensemble cell   2.600   2.607 2.758         1.921            2.813             2.533           3.110     2.047      3.428       2.999     2.151         2.600              NaN                NaN
+         global 2.673   2.673 2.673         2.673            2.673             2.673           2.673     2.673      2.673       2.673     2.673         2.673              NaN                NaN
+         group  3.244   3.282 2.870         2.373            2.710             3.318           3.040     3.278      3.194       3.180     3.316         3.244              NaN                NaN
+         scaled 2.010   1.978 2.387         2.550            2.739             1.874           2.678     1.414      2.903       2.625     1.318         2.010              NaN                NaN
+single   cell   2.715   2.726 2.819         1.984            2.998             2.652           3.224     2.213      3.470       3.055     2.333         2.715              NaN                NaN
+         global 2.801   2.801 2.801         2.801            2.801             2.801           2.801     2.801      2.801       2.801     2.801         2.801              NaN                NaN
+         group  3.277   3.308 2.995         2.556            2.801             3.335           3.125     3.303      3.240       3.227     3.334         3.277              NaN                NaN
+
+5. Calibrated on the pairs of the random split only, measured on cold_drug
+coverage:
+slice             all  inside  edge  outside_drug  outside_protein  inside identical  inside similar  band low  band high  uncensored  censored  random split  cold drug split  cold target split
+base     method                                                                                                                                                                                  
+ensemble cell   0.780   0.581 0.712         0.949            0.735             0.574           0.583     0.862      0.744       0.704     0.867           NaN            0.780                NaN
+         global 0.502   0.489 0.469         0.523            0.429             0.431           0.502     0.817      0.362       0.468     0.542           NaN            0.502                NaN
+         group  0.757   0.538 0.707         0.934            0.735             0.360           0.580     0.896      0.695       0.675     0.850           NaN            0.757                NaN
+         scaled 0.814   0.658 0.834         0.924            0.878             0.544           0.685     0.862      0.793       0.767     0.869           NaN            0.814                NaN
+single   cell   0.779   0.585 0.719         0.940            0.735             0.564           0.590     0.859      0.738       0.708     0.860           NaN            0.779                NaN
+         global 0.513   0.498 0.491         0.532            0.367             0.455           0.508     0.817      0.359       0.472     0.560           NaN            0.513                NaN
+         group  0.744   0.550 0.661         0.913            0.735             0.395           0.587     0.887      0.672       0.672     0.827           NaN            0.744                NaN
+
+5. Calibrated on the pairs of the random split only, measured on cold_target
+coverage:
+slice             all  inside  edge  outside_drug  outside_protein  inside identical  inside similar  band low  band high  uncensored  censored  random split  cold drug split  cold target split
+base     method                                                                                                                                                                                  
+ensemble cell   0.871     NaN   NaN           NaN            0.871               NaN             NaN     0.926      0.810       0.767     0.991           NaN              NaN              0.871
+         global 0.577     NaN   NaN           NaN            0.577               NaN             NaN     0.808      0.321       0.333     0.860           NaN              NaN              0.577
+         group  0.871     NaN   NaN           NaN            0.871               NaN             NaN     0.926      0.810       0.767     0.991           NaN              NaN              0.871
+         scaled 0.868     NaN   NaN           NaN            0.868               NaN             NaN     0.880      0.855       0.767     0.986           NaN              NaN              0.868
+single   cell   0.878     NaN   NaN           NaN            0.878               NaN             NaN     0.926      0.819       0.781     0.991           NaN              NaN              0.878
+         global 0.598     NaN   NaN           NaN            0.598               NaN             NaN     0.803      0.347       0.344     0.894           NaN              NaN              0.598
+         group  0.878     NaN   NaN           NaN            0.878               NaN             NaN     0.926      0.819       0.781     0.991           NaN              NaN              0.878
+
+Half-widths measured on all held-out rows (method cell; n counts every pair once):
+single {'all': (1.177, 20461), 'edge': (1.428, 1531), 'edge|low': (0.864, 610), 'edge|high': (1.605, 931), 'inside_identical': (0.659, 7338), 'inside_identical|low': (0.258, 4603), 'inside_identical|high': (1.109, 2741), 'inside_similar': (1.311, 3451), 'inside_similar|low': (0.886, 1073), 'inside_similar|high': (1.571, 2393), 'outside_drug': (1.3, 4531), 'outside_drug|low': (0.448, 1646), 'outside_drug|high': (1.5, 2891), 'outside_protein': (1.407, 7831), 'outside_protein|low': (0.651, 4294), 'outside_protein|high': (1.778, 3542)}
+ensemble {'all': (1.124, 20461), 'edge': (1.359, 1531), 'edge|low': (0.895, 561), 'edge|high': (1.522, 978), 'inside_identical': (0.636, 7338), 'inside_identical|low': (0.219, 4601), 'inside_identical|high': (1.065, 2742), 'inside_similar': (1.265, 3451), 'inside_similar|low': (0.838, 999), 'inside_similar|high': (1.501, 2473), 'outside_drug': (1.212, 4531), 'outside_drug|low': (0.465, 1526), 'outside_drug|high': (1.405, 3010), 'outside_protein': (1.36, 7831), 'outside_protein|low': (0.578, 4097), 'outside_protein|high': (1.688, 3739)}

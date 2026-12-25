@@ -7,3 +7,6 @@ data/
 features/
 embeddings/
 results_improve*/
+results_uncertainty/models/
+results_uncertainty_smoke/
+results_uncertainty/*.csv

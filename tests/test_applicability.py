@@ -286,3 +286,15 @@ def test_bit_fingerprint_agrees_with_the_models_own_features():
     for s in SMILES:
         mol = Chem.MolFromSmiles(s)
         assert np.array_equal(applicability.morgan_bits(mol), np.flatnonzero(dti_mlp.morgan_features(mol))), s
+
+
+def test_the_predictor_hashes_the_weights_it_loaded_and_a_file_of_another_model_is_refused_against_that_hash(tmp_path):
+    """Domain.load can be given the hash of the weights the server loaded; it is compared with applicability.json instead of the
+    model file on disk, which a deployment may have replaced since (see check_same_model)."""
+    pytest.importorskip("torch")
+    from dti_mlp import Predictor
+    loaded = Predictor(os.path.join(MODEL_DIR, "model.pt"))
+    assert loaded.sha256 == applicability.model_sha256(MODEL_DIR)
+    assert applicability.Domain.load(MODEL_DIR, loaded.sha256).info["model_sha256"] == loaded.sha256
+    with pytest.raises(ValueError, match="another model"):
+        applicability.Domain.load(MODEL_DIR, "0" * 64)

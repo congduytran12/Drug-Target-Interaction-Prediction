@@ -132,6 +132,7 @@ button.primary:disabled { opacity: .7; cursor: progress; }
 .numbers { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem 1rem; margin: 0 0 1rem; }
 .big { font-size: 2rem; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
 .sub { color: var(--muted); font-size: 1.125rem; }
+.interval { margin: -.4rem 0 1rem; }
 
 .domain { padding: .9rem 1rem; border: 1px solid; border-radius: .5rem; }
 .domain p { margin: 0 0 .6rem; }
